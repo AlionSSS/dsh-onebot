@@ -1,9 +1,6 @@
-import type { OneBotConfig } from './types'
+import type { OneBotConfig, OneBotId, OneBotSegment } from './types'
 
-export interface OneBotSegment {
-  type: string
-  data: Record<string, unknown>
-}
+const eventIdFields = ['self_id', 'user_id', 'group_id', 'target_id', 'message_id', 'operator_id']
 
 interface OneBotEventBase {
   post_type: string
@@ -53,8 +50,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isId(value: unknown): value is string | number {
-  return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
+export function isId(value: unknown): value is OneBotId {
+  return (typeof value === 'string' && value.trim() !== '') || Number.isSafeInteger(value)
 }
 
 function decodeCq(value: string, parameter = false): string {
@@ -97,6 +94,8 @@ function normalizeSegments(value: unknown): OneBotSegment[] | undefined {
 
 export function parseEvent(value: unknown): OneBotEvent | undefined {
   if (!isRecord(value) || typeof value.post_type !== 'string') return undefined
+  // JSON.parse may already have rounded an unsafe numeric identifier. Never dispatch it.
+  if (eventIdFields.some((key) => typeof value[key] === 'number' && !isId(value[key]))) return undefined
   const raw = value
   if (value.post_type !== 'message' && value.post_type !== 'message_sent')
     return { ...value, raw } as OneBotEvent
@@ -226,7 +225,7 @@ function idAllowed(
   return mode === 'allowlist' ? included : !included
 }
 
-export function accessAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+export function replyAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
   if (event.message_type === 'private') {
     if (!config.respondToPrivate) return false
   } else {
@@ -236,8 +235,13 @@ export function accessAllowed(event: OneBotMessageEvent, config: AccessConfig): 
   if (event.message_type === 'group') {
     if (!idAllowed(event.group_id as string | number, config.groupAccessMode, config.groupIds))
       return false
-    if (config.groupMentionOnly && !mentionsSelf(event)) return false
   }
+  return true
+}
+
+export function accessAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+  if (!replyAllowed(event, config)) return false
+  if (event.message_type === 'group' && config.groupMentionOnly && !mentionsSelf(event)) return false
   return config.commandPrefix === '' || messageText(event).startsWith(config.commandPrefix)
 }
 

@@ -8,7 +8,12 @@ export interface OneBotTransport {
   start(): void
   restart(): void
   stop(): Promise<void>
-  request(action: string, params: Record<string, unknown>): Promise<unknown>
+  request(action: string, params: Record<string, unknown>, invalidated?: AbortSignal): Promise<OneBotActionResult | undefined>
+}
+
+interface OneBotActionResult {
+  data: unknown
+  confirmed: boolean
 }
 
 export interface CredentialResolvers {
@@ -20,7 +25,7 @@ interface Logger {
   warn(message: string): void
 }
 interface Pending {
-  resolve(value: unknown): void
+  resolve(value: OneBotActionResult): void
   reject(error: Error): void
   timer: ReturnType<typeof setTimeout>
 }
@@ -85,10 +90,12 @@ export class OneBotTransportRuntime implements OneBotTransport {
     await this.resetTail
   }
 
-  async request(action: string, params: Record<string, unknown>): Promise<unknown> {
+  async request(action: string, params: Record<string, unknown>, invalidated?: AbortSignal): Promise<OneBotActionResult | undefined> {
+    if (invalidated?.aborted) return
     const config = this.source()
     if (config.transport === 'http') {
       const token = await this.credentials.accessToken()
+      if (invalidated?.aborted) return
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), config.requestTimeout)
       try {
@@ -103,7 +110,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
           signal: controller.signal
         })
         if (!response.ok) throw new Error(`onebot: HTTP API failed (${response.status})`)
-        return this.actionData(await response.json())
+        return this.actionResult(await response.json())
       } finally {
         clearTimeout(timer)
       }
@@ -129,8 +136,9 @@ export class OneBotTransportRuntime implements OneBotTransport {
     })
   }
 
-  private actionData(value: unknown): unknown {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
+  private actionResult(value: unknown): OneBotActionResult {
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+      return { data: value, confirmed: false }
     const response = value as Partial<OneBotActionResponse>
     const status = response.status
     const retcode = response.retcode
@@ -139,14 +147,15 @@ export class OneBotTransportRuntime implements OneBotTransport {
         `onebot: API request failed (${String(retcode)}): ${response.wording ?? response.message ?? ''}`
       )
     }
-    if ('data' in response) return response.data
+    if ('data' in response)
+      return { data: response.data, confirmed: status === 'ok' && retcode === 0 }
     if (
       status === undefined &&
       retcode === undefined &&
       'message_id' in response &&
       (typeof response.message_id === 'string' || typeof response.message_id === 'number')
     )
-      return response
+      return { data: response, confirmed: false }
     throw new Error(
       `onebot: API response has no valid result${response.message === undefined ? '' : `: ${response.message}`}`
     )
@@ -340,7 +349,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
       this.pending.delete(String(echo))
       clearTimeout(pending.timer)
       try {
-        pending.resolve(this.actionData(value))
+        pending.resolve(this.actionResult(value))
       } catch (error) {
         pending.reject(error as Error)
       }

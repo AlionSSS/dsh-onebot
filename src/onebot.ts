@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto"
 import type { Context } from "@deepseek-ai/cordis"
 import { credentialRef } from "@deepseek-ai/dsh-credentials"
 import {
   installModelSelection,
   type AgentHandle,
+  type AgentSetup,
   type ModelSelectionRef
 } from "@deepseek-ai/dsh-agent"
 import type {} from "@deepseek-ai/dsh-agent-default-model"
@@ -14,16 +16,18 @@ import type {} from "@deepseek-ai/dsh-system-prompt"
 import type {} from "@deepseek-ai/dsh-attachment"
 import {
   accessAllowed,
+  isId,
   isMessageEvent,
   messageContent,
   messageSegments,
   parseEvent,
+  replyAllowed,
   sessionKey,
   type OneBotMessageEvent
 } from "./protocol"
 import { saveIncomingImages } from "./images"
 import { createOneBotTransport, type OneBotTransport } from "./transport"
-import type { OneBotConfig } from "./types"
+import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotTurn } from "./types"
 
 declare module "@deepseek-ai/dsh-llm" {
   interface MessageSourceMap {
@@ -49,23 +53,15 @@ interface ReplyState {
 
 interface SessionEntry {
   handle: AgentHandle
-  tail: Promise<void>
   reply: ReplyState
-}
-
-function replyMessageId(value: unknown): string | number {
-  if (typeof value === "string" || typeof value === "number") return value
-  if (value !== null && typeof value === "object" && "message_id" in value) {
-    const id = value.message_id
-    if (typeof id === "string" || typeof id === "number") return id
-  }
-  throw new Error("onebot: send action returned no message_id")
 }
 
 export class OneBotClient {
   private readonly transport: OneBotTransport
   private readonly sessions = new Map<string, SessionEntry>()
   private readonly sessionPromises = new Map<string, Promise<SessionEntry>>()
+  private readonly queues = new Map<string, Promise<void>>()
+  private readonly activeTurns = new Set<OneBotTurn>()
   private readonly seenMessageIds = new Set<string>()
   private readonly seenMessageOrder: string[] = []
   private stopped = true
@@ -100,28 +96,63 @@ export class OneBotClient {
 
   async stop(): Promise<void> {
     this.stopped = true
+    for (const turn of this.activeTurns) this.closeTurn(turn)
     await this.transport.stop()
-    await Promise.allSettled([...this.sessionPromises.values()])
-    await Promise.allSettled([...this.sessions.values()].map((entry) => entry.tail))
+    await Promise.allSettled(this.queues.values())
     await Promise.allSettled([...this.sessions.values()].map((entry) => entry.handle.dispose()))
     this.sessions.clear()
     this.sessionPromises.clear()
   }
 
+  private async notifyObserver(invoke: (observer: OneBotObserver) => unknown): Promise<void> {
+    try {
+      const observer: OneBotObserver | undefined = this.ctx.get("onebotObserver")
+      if (observer !== undefined) await invoke(observer)
+    } catch {
+      this.ctx.logger.warn("onebot: observer callback failed")
+    }
+  }
+
   private receive(value: unknown): void {
+    if (this.stopped) return
     const event = parseEvent(value)
     if (event === undefined) {
       this.ctx.logger.warn("onebot: ignored malformed event")
       return
     }
-    if (!isMessageEvent(event)) return
-    if (
-      event.post_type === "message_sent" ||
-      !accessAllowed(event, this.source()) ||
-      this.duplicate(event)
-    )
-      return
+    const observed = structuredClone(event.raw)
+    void this.notifyObserver((observer) => observer.onEvent?.(observed))
+    if (!isMessageEvent(event) || event.post_type !== "message") return
     const config = this.source()
+    if (!replyAllowed(event, config)) return
+    const key = sessionKey(event)
+    const interaction = this.ctx.get("onebotInteraction")
+    let command
+    try {
+      command = interaction?.command?.(observed)
+    } catch {
+      this.ctx.logger.warn("onebot: interaction command classification failed")
+      return
+    }
+    if (command !== undefined) {
+      if (event.message_type === "private" && event.sub_type !== "friend") return
+      if (event.message_id === undefined || this.duplicate(event)) return
+      // Start the command in ingress order; only its delivery waits on earlier Agent replies.
+      const response = this.runCommand(command)
+      this.enqueue(key, async () => {
+        const text = await response
+        if (
+          text &&
+          !this.stopped &&
+          this.ctx.get("onebotInteraction") === interaction &&
+          replyAllowed(event, this.source())
+        ) {
+          await this.sendReply(event, [{ type: "text", data: { text } }], false)
+        }
+      })
+      return
+    }
+    if (!accessAllowed(event, config) || this.duplicate(event)) return
     const text = messageContent(event, config.commandPrefix)
     const imageSources = messageSegments(event)
       .filter((segment) => segment.type === "image")
@@ -133,15 +164,69 @@ export class OneBotClient {
           typeof source === "string" && /^(?:https?:|data:|base64:\/\/)/i.test(source)
       )
     if (text === "" && imageSources.length === 0) return
-    const key = sessionKey(event)
-    void this.enqueue(key, event, text, imageSources).catch((error: unknown) => {
-      this.ctx.logger.warn(`onebot: message handling failed: ${String(error)}`)
+    this.enqueue(key, async () => {
+      if (!accessAllowed(event, this.source())) return
+      // Persistent host history can retain rendered tool results after the current turn.
+      const selection = this.ctx.agentDefaultModel.currentSelection()
+      const hooks = this.ctx.get("onebotInteraction")
+      const turn =
+        this.ctx.get("sessionPersistence") === undefined
+          ? await hooks?.openTurn?.(observed, selection)
+          : undefined
+      if (turn === undefined) {
+        if (!this.stopped) await this.run(await this.session(key, event), event, text, imageSources)
+        return
+      }
+      this.activeTurns.add(turn)
+      let entry: SessionEntry | undefined
+      try {
+        if (
+          this.stopped ||
+          turn.invalidated?.aborted ||
+          this.ctx.get("onebotInteraction") !== hooks ||
+          this.ctx.get("sessionPersistence") !== undefined
+        )
+          return
+        entry = await this.createSession(`${key}:turn:${randomUUID()}`, event, { turn, selection })
+        if (this.ctx.get("onebotInteraction") === hooks) {
+          await this.run(entry, event, text, imageSources, turn)
+        }
+      } finally {
+        this.closeTurn(turn)
+        await entry?.handle.dispose()
+      }
     })
+  }
+
+  private async runCommand(
+    command: () => Promise<string | undefined>
+  ): Promise<string | undefined> {
+    try {
+      return await command()
+    } catch {
+      this.ctx.logger.warn("onebot: interaction command failed")
+      return undefined
+    }
+  }
+
+  private closeTurn(turn: OneBotTurn): void {
+    if (!this.activeTurns.delete(turn)) return
+    try {
+      turn.close()
+    } catch {
+      this.ctx.logger.warn("onebot: interaction turn cleanup failed")
+    }
   }
 
   private duplicate(event: OneBotMessageEvent): boolean {
     if (event.message_id === undefined) return false
-    const key = `${event.self_id}:${event.message_type}:${event.message_id}`
+    const key = JSON.stringify([
+      String(event.self_id),
+      event.message_type,
+      String(event.message_type === "group" ? event.group_id : event.user_id),
+        event.message_type === "private" && event.sub_type === "group" ? String(event.target_id) : null,
+      String(event.message_id)
+    ])
     if (this.seenMessageIds.has(key)) return true
     this.seenMessageIds.add(key)
     this.seenMessageOrder.push(key)
@@ -152,17 +237,18 @@ export class OneBotClient {
     return false
   }
 
-  private async enqueue(
-    key: string,
-    event: OneBotMessageEvent,
-    text: string,
-    images: string[]
-  ): Promise<void> {
-    const entry = await this.session(key, event)
-    if (this.stopped) throw new Error("onebot: client is stopped")
-    const work = entry.tail.then(() => this.run(entry, event, text, images))
-    entry.tail = work.catch(() => {})
-    await work
+  private enqueue(key: string, execute: () => Promise<void>): void {
+    const pending = (this.queues.get(key) ?? Promise.resolve())
+      .then(async () => {
+        if (!this.stopped) await execute()
+      })
+      .catch(() => {
+        this.ctx.logger.warn("onebot: message handling failed")
+      })
+      .finally(() => {
+        if (this.queues.get(key) === pending) this.queues.delete(key)
+      })
+    this.queues.set(key, pending)
   }
 
   private session(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
@@ -175,12 +261,19 @@ export class OneBotClient {
     return creation
   }
 
-  private async createSession(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
+  private async createSession(
+    key: string,
+    event: OneBotMessageEvent,
+    isolated?: {
+      turn: OneBotTurn
+      selection: ReturnType<Context["agentDefaultModel"]["currentSelection"]>
+    }
+  ): Promise<SessionEntry> {
     if (this.stopped) throw new Error("onebot: client is stopped")
-    const selection = this.ctx.agentDefaultModel.currentSelection()
+    const selection = isolated?.selection ?? this.ctx.agentDefaultModel.currentSelection()
     const sessionId = SessionId(key)
     const reply: ReplyState = { active: false }
-    const setup = (agentCtx: Context): void => {
+    const setup: AgentSetup = (agentCtx, agent) => {
       const selected: ModelSelectionRef = { current: selection, assembled: undefined }
       installModelSelection(agentCtx, selected)
       const temporaryTarget =
@@ -193,12 +286,33 @@ export class OneBotClient {
         text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Reply only by calling onebot_reply.`
       })
       agentCtx.tools.register(this.replyTool(reply))
+      if (isolated) {
+        if (agentCtx.get("sessionPersistence") !== undefined)
+          throw new Error("onebot: isolated turn requires a non-persistent host")
+        const { turn } = isolated
+        if (turn.context)
+          agentCtx.systemPrompt.context({
+            name: "onebot:turn-context",
+            order: 101,
+            text: turn.context,
+            interpolate: false
+          })
+        for (const tool of turn.tools)
+          agentCtx.tools.register({
+            ...tool,
+            execute: async (args, exec) => {
+              if (!reply.active || turn.invalidated?.aborted || !this.activeTurns.has(turn) || exec.agent !== agent)
+                throw new Error("onebot: tool is unavailable outside the owning inbound turn")
+              return tool.execute(args, exec)
+            }
+          })
+      }
     }
     const options = {
       agentOptions: { provider: selection.provider, model: selection.model },
       setup
     }
-    const persistence = this.ctx.get("sessionPersistence")
+    const persistence = isolated ? undefined : this.ctx.get("sessionPersistence")
     const exists =
       persistence === undefined
         ? false
@@ -210,8 +324,8 @@ export class OneBotClient {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
     }
-    const entry = { handle, tail: Promise.resolve(), reply }
-    this.sessions.set(key, entry)
+    const entry = { handle, reply }
+    if (!isolated) this.sessions.set(key, entry)
     return entry
   }
 
@@ -259,19 +373,29 @@ export class OneBotClient {
     entry: SessionEntry,
     event: OneBotMessageEvent,
     text: string,
-    imageSources: string[]
+    imageSources: string[],
+    turn?: OneBotTurn
   ): Promise<void> {
     const { agent } = entry.handle
+    const invalidated = turn?.invalidated
     await agent.whenIdle()
     if (this.stopped) throw new Error("onebot: client is stopped")
+    if (invalidated?.aborted) return
     const content: ContentBlock[] = []
     if (text !== "") content.push({ type: "text", text })
     content.push(
       ...(await saveIncomingImages(this.ctx, imageSources, this.source().requestTimeout))
     )
+    if (this.stopped || invalidated?.aborted) return
     entry.reply.active = true
     entry.reply.candidate = undefined
     entry.reply.sourceMessageId = event.message_id
+    const cancel = () => {
+      entry.reply.active = false
+      entry.reply.candidate = undefined
+      agent.cancel({ kind: "hook", reason: "OneBot interaction turn invalidated" })
+    }
+    invalidated?.addEventListener("abort", cancel, { once: true })
     try {
       agent.followup(
         createUserMessage({
@@ -287,19 +411,60 @@ export class OneBotClient {
     } finally {
       entry.reply.active = false
       entry.reply.sourceMessageId = undefined
+      invalidated?.removeEventListener("abort", cancel)
     }
     const reply = entry.reply.candidate as ReplyCandidate | undefined
     entry.reply.candidate = undefined
-    if (reply === undefined || this.stopped) return
-    const segments: Array<{ type: string; data: Record<string, unknown> }> = []
+    if (reply === undefined || this.stopped || invalidated?.aborted) return
+    const segments: OneBotSegment[] = []
     if (reply.quote && event.message_id !== undefined)
       segments.push({ type: "reply", data: { id: String(event.message_id) } })
     if (reply.text !== undefined && reply.text !== "")
       segments.push({ type: "text", data: { text: reply.text } })
     for (const image of reply.images) segments.push({ type: "image", data: { file: image } })
-    const action = event.message_type === "private" ? "send_private_msg" : "send_group_msg"
-    const target =
-      event.message_type === "private" ? { user_id: event.user_id } : { group_id: event.group_id }
-    replyMessageId(await this.transport.request(action, { ...target, message: segments }))
+    await this.sendReply(event, segments, true, turn)
+  }
+
+  private async sendReply(
+    event: OneBotMessageEvent,
+    segments: OneBotSegment[],
+    observe: boolean,
+    turn?: OneBotTurn
+  ): Promise<void> {
+    const send =
+      event.message_type === "private"
+        ? ({
+            action: "send_private_msg",
+            params: { user_id: event.user_id, message: segments }
+          } as const)
+        : event.group_id !== undefined
+          ? ({
+              action: "send_group_msg",
+              params: { group_id: event.group_id, message: segments }
+            } as const)
+          : undefined
+    if (send === undefined) throw new Error("onebot: group reply has no group_id")
+    const result = await this.transport.request(send.action, send.params, turn?.invalidated)
+    if (result === undefined) return
+    const { data, confirmed } = result
+    const id =
+      data !== null && typeof data === "object" && "message_id" in data
+        ? data.message_id
+        : undefined
+    if (!isId(id ?? data)) throw new Error("onebot: send action returned no valid message_id")
+    if (!observe || !confirmed || !isId(id)) return
+    const confirmedAt = Date.now()
+    void this.notifyObserver((observer) =>
+      observer.onSendConfirmed?.(
+        structuredClone({
+          ...send,
+          self_id: event.self_id,
+          message_id: id,
+          ...(event.sub_type === undefined ? {} : { source_sub_type: event.sub_type }),
+          confirmed_at: confirmedAt
+        }),
+        turn?.confirmationContext
+      )
+    )
   }
 }

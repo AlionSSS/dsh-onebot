@@ -84,6 +84,39 @@ dsh plugin --profile web add dsh-onebot
 
 - 有 session persistence 时，读取 `list()` 返回的 snapshot 的 `header.id` 精确判断存在再恢复会话，否则创建一个新会话；恢复会话错误时不会回退。OneBot API 无法删除 DSH 会话历史，历史需在 DSH 侧管理。
 
+## 同进程观察接口
+
+可信的 DSH 插件可以在与 `dsh-onebot` 同一个 Cordis 服务作用域中提供可选的 `onebotObserver`。不注册时，不影响适配器独立运行。类型从 `dsh-onebot` 导出：
+
+```ts
+import type { Context } from "@deepseek-ai/cordis"
+import type { OneBotObserver } from "dsh-onebot"
+
+export function apply(ctx: Context) {
+  const observer: OneBotObserver = {
+    onEvent(event) {
+      // Consume the decoded OneBot event here.
+    },
+    onSendConfirmed(confirmation) {
+      // Consume the adapter's confirmed send here.
+    }
+  }
+  ctx.provide("onebotObserver", observer)
+}
+```
+
+- `onEvent` 收到通过适配器解析校验的 JSON 对象副本。调用早于 Agent 的类型、名单、提及、前缀和去重过滤，因此也能看到未触发 Agent 的消息，以及 `group_recall` 和 `friend_recall` 等通知。字段不经 Agent 正文转换；这不是原始 JSON 字节。用于路由和撤回的顶层数字 ID 超出 JS 安全整数范围时会被拒绝，字符串 ID 原样保留。
+- `onSendConfirmed` 仅在本适配器的回复调用收到匹配的 API 成功响应（`status: "ok"`、`retcode: 0`、有效 `data.message_id`）后调用。回执包含 `self_id`、`message_id`、实际发送的 `action` 和 `params`（目标 ID、完整消息段），以及本地确认时间 `confirmed_at`（Unix 毫秒）。若原消息带 `sub_type`，回执以 `source_sub_type` 保留它，供观察者区分好友私聊和临时私聊。兼容返回、异步受理、失败、超时和 `message_sent` 事件均不产生此回执。API 成功不代表对方已读。
+- 观察者不会改变回复逻辑，回调的异常会被隔离，适配器不等待异步工作完成，也不重试。需要串行处理时由观察者负责。聊天触发规则不是数据授权，观察者必须自行执行采集、持久化和访问策略。
+
+### 可选交互接口
+
+可信的同进程插件可另行提供 `onebotInteraction`。`command` 只识别消息并返回待执行函数：适配器仍检查回复开关和名单，在去重后执行，并直接向原会话回复，不向 `onSendConfirmed` 上报治理回复。临时私聊不走此入口。`openTurn` 可为正常 Agent 触发提供单轮上下文和工具；只在无会话持久化的隔离宿主使用，适配器创建独立 Agent，并在轮末或异常时关闭句柄。未提供该服务时，保留原来的会话行为。这些都是 DSH 同进程接口，不改变 OneBot v11 数据和回执格式。
+
+`OneBotTurn.invalidated` 是可选的 `AbortSignal`。返回已中止的信号会跳过该轮（不回退到普通 Agent）；运行中中止则停止该 Agent，并丢弃尚未提交给 OneBot 传输层的回复。正常 `close()` 不等于中止。已经提交的动作仍按原有规则处理回执，不自动撤回。
+
+`OneBotTurn.confirmationContext` 可提供不透明的本地对象。匹配到成功回执后，适配器将原对象作为 `onSendConfirmed` 的第二个参数传回，便于同进程观察者将回执与原轮次关联。该对象不会进入提示、动作参数或 OneBot 报文；没有提供此对象的轮次保持原有行为。
+
 ## 开发
 
 ```powershell
@@ -93,6 +126,6 @@ yarn build
 yarn test
 ```
 
-`yarn test` 构建后使用真实 DSH Loader、SettingsForms、HTTP 和 WebSocket 验证配置保存、连接切换与已有会话恢复/回复；Agent 和持久化服务使用隔离测试替身，不请求真实模型。
+`yarn test` 构建后使用真实 DSH Loader、SettingsForms、本地 HTTP 和模拟 OneBot WebSocket 验证配置保存、连接切换、已有会话恢复/回复，以及观察者的入站与回执交接；Agent 和持久化服务使用隔离测试替身，不请求真实模型。
 
 许可证：MPL-2.0

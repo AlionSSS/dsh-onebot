@@ -1,5 +1,68 @@
+import type { ToolDefinition } from "@deepseek-ai/dsh-tools"
+
 export type OneBotTransport = "forward-ws" | "reverse-ws" | "http"
 export type OneBotAccessMode = "disabled" | "allowlist" | "blocklist"
+
+export type OneBotId = string | number
+
+export interface OneBotSegment {
+  readonly type: string
+  readonly data: Readonly<Record<string, unknown>>
+}
+
+type OneBotSend =
+  | {
+      readonly action: "send_private_msg"
+      readonly params: { readonly user_id: OneBotId; readonly message: readonly OneBotSegment[] }
+    }
+  | {
+      readonly action: "send_group_msg"
+      readonly params: { readonly group_id: OneBotId; readonly message: readonly OneBotSegment[] }
+    }
+
+export type OneBotSendConfirmation = OneBotSend & {
+  readonly self_id: OneBotId
+  readonly message_id: OneBotId
+  /** Inbound subtype, when present; distinguishes temporary private conversations. */
+  readonly source_sub_type?: string
+  /** Local confirmation time, in Unix milliseconds. */
+  readonly confirmed_at: number
+}
+
+/** Optional, trusted in-process hooks. A return value does not affect the chat flow. */
+export interface OneBotObserver {
+  onEvent?(event: Readonly<Record<string, unknown>>): unknown
+  onSendConfirmed?(confirmation: OneBotSendConfirmation, context?: object): unknown
+}
+
+export interface OneBotTurn {
+  readonly context?: () => string
+  readonly tools: readonly ToolDefinition[]
+  /** Abort to cancel the Agent and discard any reply not yet handed to OneBot. Normal close is not cancellation. */
+  readonly invalidated?: AbortSignal
+  /** Opaque in-process identity echoed to the observer, never serialized or sent over OneBot. */
+  readonly confirmationContext?: object
+  close(): void
+}
+
+/** Trusted host hooks; not part of the OneBot wire protocol. */
+export interface OneBotInteraction {
+  /** Classify without side effects. The adapter calls the returned function only after authorization and deduplication. */
+  command?(
+    event: Readonly<Record<string, unknown>>
+  ): (() => Promise<string | undefined>) | undefined
+  openTurn?(
+    event: Readonly<Record<string, unknown>>,
+    selection: Readonly<{ provider: string; model: string }>
+  ): Promise<OneBotTurn | undefined>
+}
+
+declare module "@deepseek-ai/cordis" {
+  interface Context {
+    onebotObserver?: OneBotObserver
+    onebotInteraction?: OneBotInteraction
+  }
+}
 
 export interface OneBotConfig {
   transport: OneBotTransport

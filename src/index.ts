@@ -19,7 +19,13 @@ export type {
   OneBotConfig,
   OneBotConfigPatch,
   OneBotEditableConfig,
-  OneBotTransport
+  OneBotId,
+  OneBotInteraction,
+  OneBotObserver,
+  OneBotSegment,
+  OneBotSendConfirmation,
+  OneBotTransport,
+  OneBotTurn
 } from "./types"
 export { registerOneBotConfigGateway } from "./gateway"
 

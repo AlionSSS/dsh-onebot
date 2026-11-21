@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { once } from "node:events"
+import { EventEmitter, once } from "node:events"
 import { createServer } from "node:http"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -118,26 +118,102 @@ await test("DSH settings update reconnects transport and an existing session res
   const fiber = entry.fiber
   const reconnected = once(replacement, "connection")
   const updated = await post("set", {
-    patch: { url: `ws://127.0.0.1:${replacement.address().port}` }
+    patch: { url: `ws://127.0.0.1:${replacement.address().port}`, requestTimeout: 500 }
   })
   assert.equal(updated.ok, true)
   assert.equal(updated.value.config.url, `ws://127.0.0.1:${replacement.address().port}`)
   assert.equal(entry.fiber, fiber, "volatile edit must not remount the plugin")
   const [newSocket] = await reconnected
-  const sent = once(newSocket, "message")
-  newSocket.send(
-    JSON.stringify({
+  const sendFrame = (frame) => newSocket.send(JSON.stringify(frame))
+  const nextReply = async (messageId) => {
+    const sent = once(newSocket, "message")
+    sendFrame({
       post_type: "message",
       message_type: "private",
       sub_type: "friend",
       self_id: 42,
       user_id: 7,
-      message_id: 123,
+      message_id: messageId,
       message: "hello"
     })
+    const [raw] = await sent
+    return JSON.parse(raw.toString())
+  }
+  const reply = (request, response) => sendFrame({ ...response, echo: request.echo })
+  const ok = (messageId) => ({ status: "ok", retcode: 0, data: { message_id: messageId } })
+
+  const events = []
+  const confirmations = []
+  const observed = new EventEmitter()
+  const observerFiber = await ctx.plugin({
+    apply(pluginCtx) {
+      pluginCtx.provide("onebotObserver", {
+        onEvent(event) {
+          events.push(structuredClone(event))
+          if (event.message === "hello") {
+            event.message = "observer mutation"
+            event.user_id = 99
+            return Promise.reject(new Error("observer failure must not interfere with chat"))
+          }
+          if (event.post_type === "meta_event") observed.emit("barrier")
+        },
+        onSendConfirmed(receipt) {
+          confirmations.push(receipt)
+          observed.emit("confirmation", receipt)
+        }
+      })
+    }
+  })
+  async function flushFrames() {
+    const seen = once(observed, "barrier")
+    sendFrame({ post_type: "meta_event", meta_event_type: "heartbeat", self_id: 42 })
+    await seen
+  }
+
+  await t.test(
+    "raw filtered chat and recall notices are observed without waking the agent",
+    async () => {
+      const rawEvents = [
+        {
+          post_type: "message",
+          message_type: "group",
+          self_id: 42,
+          group_id: 8,
+          user_id: 7,
+          message_id: "9007199254740993",
+          time: 1,
+          message: [{ type: "text", data: { text: "not mentioned" } }]
+        },
+        {
+          post_type: "notice",
+          notice_type: "group_recall",
+          self_id: 42,
+          group_id: 8,
+          user_id: 7,
+          operator_id: 7,
+          message_id: "9007199254740993",
+          time: 2
+        },
+        {
+          post_type: "notice",
+          notice_type: "friend_recall",
+          self_id: 42,
+          user_id: 7,
+          message_id: 122,
+          time: 3
+        }
+      ]
+      for (const event of rawEvents) sendFrame(event)
+      newSocket.send(
+        '{"post_type":"notice","notice_type":"friend_recall","self_id":42,"user_id":7,"message_id":9007199254740993}'
+      )
+      await flushFrames()
+      assert.deepEqual(events.slice(0, -1), rawEvents)
+      assert.deepEqual(calls, [])
+    }
   )
-  const [raw] = await sent
-  const action = JSON.parse(raw.toString())
+
+  const action = await nextReply(123)
   assert.deepEqual(calls, [sessionId])
   assert.equal(inbound.source.kind, "onebot")
   assert.deepEqual(inbound.content, [{ type: "text", text: "hello" }])
@@ -149,8 +225,72 @@ await test("DSH settings update reconnects transport and an existing session res
       { type: "text", data: { text: "received" } }
     ]
   })
-  newSocket.send(
-    JSON.stringify({ status: "ok", retcode: 0, data: { message_id: 456 }, echo: action.echo })
+  await t.test(
+    "only the matching successful action response confirms the actual send",
+    async () => {
+      sendFrame({ ...ok(100), echo: "wrong-echo" })
+      sendFrame({
+        post_type: "message_sent",
+        message_type: "private",
+        self_id: 42,
+        user_id: 7,
+        message_id: 456,
+        message: "received"
+      })
+      await flushFrames()
+      assert.deepEqual(confirmations, [])
+      assert.equal(events.at(-2).post_type, "message_sent")
+
+      const delivered = once(observed, "confirmation")
+      const before = Date.now()
+      reply(action, ok(456))
+      const [{ confirmed_at, ...receipt }] = await delivered
+      assert.ok(confirmed_at >= before && confirmed_at <= Date.now())
+      assert.deepEqual(receipt, {
+        self_id: 42,
+        action: action.action,
+        params: action.params,
+      message_id: 456,
+      source_sub_type: "friend"
+      })
+      reply(action, ok(456))
+      await flushFrames()
+      assert.equal(confirmations.length, 1)
+    }
   )
+
+  await t.test("failed, async, malformed, legacy and late responses do not confirm", async () => {
+    const responses = [
+      { status: "failed", retcode: 100, data: { message_id: 1 } },
+      { status: "async", retcode: 1, data: { message_id: 2 } },
+      { status: "ok", retcode: 0, data: {} },
+      { status: "ok", retcode: 0, data: { message_id: 9007199254740992 } },
+      { status: "ok", retcode: 0, data: 3 },
+      { message_id: 4 },
+      { status: "ok", data: { message_id: 5 } }
+    ]
+    for (const [index, response] of responses.entries()) {
+      reply(await nextReply(130 + index), response)
+    }
+    const timedOut = await nextReply(200)
+    const following = await nextReply(201) // Same session: its turn waits for the timeout above.
+    reply(timedOut, ok(457))
+    const delivered = once(observed, "confirmation")
+    reply(following, ok("9007199254740993"))
+    await delivered
+    assert.deepEqual(
+      confirmations.map((receipt) => receipt.message_id),
+      [456, "9007199254740993"]
+    )
+  })
+
+  await t.test("unloading the optional observer leaves normal replies working", async () => {
+    const previousCount = events.length
+    await observerFiber.dispose()
+    const request = await nextReply(300)
+    assert.equal(events.length, previousCount)
+    assert.equal(request.params.message[1].data.text, "received")
+    reply(request, ok(458))
+  })
   socket.close()
 })

@@ -161,6 +161,7 @@ export async function saveIncomingImages(
 ): Promise<
   Array<{ type: 'image'; attachment: Awaited<ReturnType<Context['attachments']['saveImage']>> }>
 > {
+  if (sources.length === 0) return []
   const limits = ctx.attachments.imageLimits
   if (sources.length > limits.maxImagesPerMessage) {
     throw new Error(`onebot: message exceeds ${limits.maxImagesPerMessage} images`)
