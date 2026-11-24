@@ -18,10 +18,10 @@ import {
   accessAllowed,
   isId,
   isMessageEvent,
-  mentionsSelf,
   messageContent,
   messageSegments,
   parseEvent,
+  commandAllowed,
   replyAllowed,
   sessionKey,
   type OneBotMessageEvent
@@ -169,9 +169,7 @@ export class OneBotClient {
     }
     if (command !== undefined) {
       if (event.message_type === "private" && event.sub_type !== "friend") return
-      if (!replyAllowed(event, config)) return
-      // Group commands must address the bot; private commands are direct by nature.
-      if (event.message_type === "group" && !mentionsSelf(event)) return
+      if (!commandAllowed(event, config)) return
       if (event.message_id === undefined || this.duplicate(event)) return
       // Start the command in ingress order; only its delivery waits on earlier Agent replies.
       const response = this.runCommand(command)

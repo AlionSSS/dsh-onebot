@@ -269,6 +269,12 @@ export function replyAllowed(event: OneBotMessageEvent, config: AccessConfig): b
   return true
 }
 
+/** Commands follow the reply switches and, in a group, must mention the bot. */
+export function commandAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+  if (!replyAllowed(event, config)) return false
+  return event.message_type !== 'group' || mentionsSelf(event)
+}
+
 export function accessAllowed(
   event: OneBotMessageEvent,
   config: AccessConfig,

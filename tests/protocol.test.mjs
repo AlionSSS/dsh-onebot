@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { accessAllowed, repliesToSelf } from "../lib/index.js"
+import { accessAllowed, commandAllowed, repliesToSelf } from "../lib/index.js"
 
 const base = {
   respondToPrivate: true,
@@ -76,6 +76,20 @@ await test("configured group keywords wake the group", () => {
   assert.equal(accessAllowed(group("hey BOT, help"), config), true)
   assert.equal(accessAllowed(group("hello"), config), false)
   assert.equal(accessAllowed(group("hello"), { ...config, groupKeywords: [" "] }), false)
+})
+
+await test("group commands require an explicit mention, private commands do not", () => {
+  const command = group([{ type: "text", data: { text: "/imem profile" } }])
+  assert.equal(commandAllowed(command, base), false)
+  assert.equal(
+    commandAllowed(
+      group([{ type: "at", data: { qq: "42" } }, { type: "text", data: { text: " /imem profile" } }]),
+      base
+    ),
+    true
+  )
+  assert.equal(commandAllowed(privateChat("/imem profile"), base), true)
+  assert.equal(commandAllowed(command, { ...base, respondToGroup: false }), false)
 })
 
 await test("private and group allowlists are still enforced", () => {
