@@ -39,6 +39,7 @@ type AccessConfig = Pick<
   | 'respondToPrivate'
   | 'respondToGroup'
   | 'groupMentionOnly'
+  | 'groupKeywords'
   | 'commandPrefix'
   | 'userAccessMode'
   | 'userIds'
@@ -215,6 +216,31 @@ export function messageContent(event: OneBotMessageEvent, stripPrefix = ''): str
     .trim()
 }
 
+export function repliesToSelf(
+  event: OneBotMessageEvent,
+  sentMessageIds: ReadonlySet<string> = new Set()
+): boolean {
+  const selfId = String(event.self_id)
+  return messageSegments(event).some((segment) => {
+    if (segment.type !== 'reply') return false
+    const id = segment.data.id
+    if ((typeof id === 'string' || typeof id === 'number') && sentMessageIds.has(String(id)))
+      return true
+    const sender = segment.data.sender_id ?? segment.data.user_id ?? segment.data.sender
+    return typeof sender === 'string' || typeof sender === 'number'
+      ? String(sender) === selfId
+      : false
+  })
+}
+
+export function keywordMatched(event: OneBotMessageEvent, keywords: readonly string[]): boolean {
+  const text = messageText(event).toLocaleLowerCase()
+  return keywords.some((keyword) => {
+    const needle = keyword.trim().toLocaleLowerCase()
+    return needle !== '' && text.includes(needle)
+  })
+}
+
 function idAllowed(
   id: string | number,
   mode: 'disabled' | 'allowlist' | 'blocklist',
@@ -239,10 +265,19 @@ export function replyAllowed(event: OneBotMessageEvent, config: AccessConfig): b
   return true
 }
 
-export function accessAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+export function accessAllowed(
+  event: OneBotMessageEvent,
+  config: AccessConfig,
+  sentMessageIds?: ReadonlySet<string>
+): boolean {
   if (!replyAllowed(event, config)) return false
-  if (event.message_type === 'group' && config.groupMentionOnly && !mentionsSelf(event)) return false
-  return config.commandPrefix === '' || messageText(event).startsWith(config.commandPrefix)
+  // Private chat is always a direct conversation; a prefix only strips itself.
+  if (event.message_type === 'private') return true
+  if (!config.groupMentionOnly) return true
+  return mentionsSelf(event) ||
+    repliesToSelf(event, sentMessageIds) ||
+    keywordMatched(event, config.groupKeywords) ||
+    (config.commandPrefix !== '' && messageText(event).startsWith(config.commandPrefix))
 }
 
 export function sessionKey(event: OneBotMessageEvent): string {

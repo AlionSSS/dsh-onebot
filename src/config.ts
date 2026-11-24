@@ -45,7 +45,14 @@ export const Config: z<Volatile<OneBotConfig>> = z
     commandPrefix: z.string().default("").description("命令前缀（留空表示不启用前缀门控）"),
     respondToPrivate: z.boolean().default(true).description("是否响应私聊消息"),
     respondToGroup: z.boolean().default(true).description("是否响应群聊消息"),
-    groupMentionOnly: z.boolean().default(true).description("群聊中是否仅响应提及机器人的消息"),
+    groupMentionOnly: z
+      .boolean()
+      .default(true)
+      .description("群聊仅在叫到机器人时响应：@、引用机器人消息或命中关键词"),
+    groupKeywords: z
+      .array(z.string())
+      .default([])
+      .description("群聊唤醒关键词；命中任意一个即视为叫到机器人"),
     userAccessMode: z
       .union(["disabled", "allowlist", "blocklist"])
       .default("disabled")

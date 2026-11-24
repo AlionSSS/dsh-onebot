@@ -1,0 +1,85 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { accessAllowed, repliesToSelf } from "../lib/index.js"
+
+const base = {
+  respondToPrivate: true,
+  respondToGroup: true,
+  groupMentionOnly: true,
+  groupKeywords: [],
+  commandPrefix: "",
+  userAccessMode: "disabled",
+  userIds: [],
+  groupAccessMode: "disabled",
+  groupIds: []
+}
+
+const group = (message, extra = {}) => ({
+  post_type: "message",
+  message_type: "group",
+  sub_type: "normal",
+  self_id: 42,
+  user_id: 7,
+  group_id: 8,
+  message_id: 1,
+  time: 1,
+  message,
+  raw_message: "",
+  raw: {},
+  ...extra
+})
+
+const privateChat = (text, extra = {}) => ({
+  post_type: "message",
+  message_type: "private",
+  sub_type: "friend",
+  self_id: 42,
+  user_id: 7,
+  message_id: 2,
+  time: 1,
+  message: text,
+  raw_message: text,
+  raw: {},
+  ...extra
+})
+
+await test("private chat always answers without a wake prefix", () => {
+  assert.equal(accessAllowed(privateChat("hello"), { ...base, commandPrefix: "/isla " }), true)
+})
+
+await test("group chat requires being addressed when groupMentionOnly is true", () => {
+  assert.equal(accessAllowed(group("hello"), base), false)
+  assert.equal(
+    accessAllowed(group([{ type: "at", data: { qq: "42" } }, { type: "text", data: { text: " hi" } }]), base),
+    true
+  )
+  assert.equal(accessAllowed(group("/isla hello"), { ...base, commandPrefix: "/isla " }), true)
+  assert.equal(accessAllowed(group("hello"), { ...base, groupMentionOnly: false }), true)
+})
+
+await test("a reply to a message the bot sent wakes the group", () => {
+  const reply = group([{ type: "reply", data: { id: "99" } }, { type: "text", data: { text: " hi" } }])
+  assert.equal(repliesToSelf(reply, new Set(["99"])), true)
+  assert.equal(accessAllowed(reply, base, new Set(["99"])), true)
+  assert.equal(accessAllowed(reply, base, new Set(["100"])), false)
+  assert.equal(accessAllowed(reply, base), false)
+})
+
+await test("a reply segment carrying the bot as sender wakes the group", () => {
+  const reply = group([{ type: "reply", data: { id: "99", sender_id: "42" } }, { type: "text", data: { text: "hi" } }])
+  assert.equal(accessAllowed(reply, base), true)
+})
+
+await test("configured group keywords wake the group", () => {
+  const config = { ...base, groupKeywords: ["小忆", "bot"] }
+  assert.equal(accessAllowed(group("小忆在吗"), config), true)
+  assert.equal(accessAllowed(group("hey BOT, help"), config), true)
+  assert.equal(accessAllowed(group("hello"), config), false)
+  assert.equal(accessAllowed(group("hello"), { ...config, groupKeywords: [" "] }), false)
+})
+
+await test("private and group allowlists are still enforced", () => {
+  const denied = { ...base, userAccessMode: "allowlist", userIds: ["8"] }
+  assert.equal(accessAllowed(privateChat("hello"), denied), false)
+  assert.equal(accessAllowed(group([{ type: "at", data: { qq: "42" } }]), denied), false)
+})

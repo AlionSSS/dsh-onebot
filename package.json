@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "build": "rimraf lib && rolldown -c rolldown.config.js",
-    "test": "node --run build && node --test --test-timeout=15000 tests/compatibility.test.mjs",
+    "test": "node --run build && node --test --test-timeout=15000 tests/compatibility.test.mjs tests/protocol.test.mjs",
     "lint": "oxlint",
     "lint-fix": "oxlint --fix && oxfmt",
     "format": "oxfmt",

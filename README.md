@@ -35,10 +35,11 @@ dsh plugin --profile web add dsh-onebot
 | `reconnectInterval` | `5000`                  | 重连间隔（毫秒）                     |
 | `requestTimeout`    | `30000`                 | action 请求超时（毫秒）              |
 | `heartbeatTimeout`  | `120000`                | 心跳超时（毫秒），`0` 禁用           |
-| `commandPrefix`     | 空                      | 非空时要求此前缀，并从 prompt 移除   |
+| `commandPrefix`     | 空                      | 可选前缀；出现时从 prompt 移除       |
 | `respondToPrivate`  | `true`                  | 响应私聊                             |
 | `respondToGroup`    | `true`                  | 响应群聊                             |
-| `groupMentionOnly`  | `true`                  | 群聊要求提及机器人                   |
+| `groupMentionOnly`  | `true`                  | 群聊仅在 @、引用机器人或命中关键词时响应 |
+| `groupKeywords`     | `[]`                    | 群聊唤醒关键词，命中任意一个即响应   |
 | `userAccessMode`    | `disabled`              | `disabled`、`allowlist`、`blocklist` |
 | `userIds`           | `[]`                    | 用户 ID 列表                         |
 | `groupAccessMode`   | `disabled`              | `disabled`、`allowlist`、`blocklist` |
@@ -66,6 +67,7 @@ dsh plugin --profile web add dsh-onebot
     respondToPrivate: true
     respondToGroup: true
     groupMentionOnly: true
+    groupKeywords: []
     userAccessMode: disabled
     userIds: []
     groupAccessMode: disabled
@@ -74,9 +76,11 @@ dsh plugin --profile web add dsh-onebot
 
 ## 消息与回复
 
-- 访问控制顺序为私聊/群聊开关、用户名单、群消息的群名单，最后是提及与前缀。ID 转为字符串后进行匹配；空 allowlist 拒绝全部会话，空 blocklist 允许全部会话
+- 访问控制顺序为私聊/群聊开关、用户名单、群消息的群名单，最后是唤醒条件。ID 转为字符串后进行匹配；空 allowlist 拒绝全部会话，空 blocklist 允许全部会话
 
-- 回复由会话作用域内的 `onebot_reply` 提交候选；同一轮多次调用时以后一次为准，仅在 Agent 本轮进入 idle 后向当前来源发送一次文本和/或图片。插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
+- 唤醒条件：私聊在对方发来消息时直接进入 Agent；群聊在 `groupMentionOnly` 为真时，仅对 @ 机器人、引用机器人已发出的消息、命中 `groupKeywords` 或带 `commandPrefix` 的消息响应，为假时响应全部群消息
+
+- 回复默认使用本轮最终 assistant 文本；`onebot_reply` 可覆盖文本、追加图片或引用，同一轮多次调用以后一次为准。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
 
 - 入站图片只接受公网 `http(s)` URL 或带媒体类型的 `data:` URL，限制重定向、总下载时间和字节数后经 DSH attachments 保存 durable ref；不读取 OneBot 机器本地路径，单独 `base64://` 因缺少可信媒体类型而拒绝
 

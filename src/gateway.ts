@@ -25,6 +25,7 @@ const editableKeys = new Set<keyof OneBotEditableConfig>([
   "respondToPrivate",
   "respondToGroup",
   "groupMentionOnly",
+  "groupKeywords",
   "userAccessMode",
   "userIds",
   "groupAccessMode",
@@ -80,6 +81,13 @@ function validatePatch(patch: OneBotConfigPatch): void {
     ) {
       throw new Error(`onebot: ${key} must be an array of strings`)
     }
+  }
+  if (
+    patch.groupKeywords !== undefined &&
+    (!Array.isArray(patch.groupKeywords) ||
+      patch.groupKeywords.some((keyword) => typeof keyword !== "string" || keyword.trim() === ""))
+  ) {
+    throw new Error("onebot: groupKeywords must be an array of non-empty strings")
   }
 }
 

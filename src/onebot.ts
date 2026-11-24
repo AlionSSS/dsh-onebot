@@ -56,6 +56,36 @@ interface SessionEntry {
   reply: ReplyState
 }
 
+interface AssistantEvent {
+  type: string
+  data?: {
+    message?: {
+      content?: readonly { type?: string; text?: string }[]
+    }
+  }
+}
+
+function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): string | undefined {
+  const session = agent.session as
+    | { snapshotEvents?: (from?: number) => readonly AssistantEvent[] }
+    | undefined
+  if (session?.snapshotEvents === undefined) return undefined
+  const events = session.snapshotEvents(fromSeq)
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event.type !== "assistant/message") continue
+    const content = event.data?.message?.content
+    if (!Array.isArray(content) || content.some((block) => block.type === "tool-call")) continue
+    const text = content
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => block.text)
+      .join("")
+      .trim()
+    if (text !== "") return text
+  }
+  return undefined
+}
+
 export class OneBotClient {
   private readonly transport: OneBotTransport
   private readonly sessions = new Map<string, SessionEntry>()
@@ -64,6 +94,8 @@ export class OneBotClient {
   private readonly activeTurns = new Set<OneBotTurn>()
   private readonly seenMessageIds = new Set<string>()
   private readonly seenMessageOrder: string[] = []
+  private readonly sentMessageIds = new Set<string>()
+  private readonly sentMessageOrder: string[] = []
   private stopped = true
 
   constructor(
@@ -152,7 +184,7 @@ export class OneBotClient {
       })
       return
     }
-    if (!accessAllowed(event, config) || this.duplicate(event)) return
+    if (!accessAllowed(event, config, this.sentMessageIds) || this.duplicate(event)) return
     const text = messageContent(event, config.commandPrefix)
     const imageSources = messageSegments(event)
       .filter((segment) => segment.type === "image")
@@ -165,7 +197,7 @@ export class OneBotClient {
       )
     if (text === "" && imageSources.length === 0) return
     this.enqueue(key, async () => {
-      if (!accessAllowed(event, this.source())) return
+      if (!accessAllowed(event, this.source(), this.sentMessageIds)) return
       // Persistent host history can retain rendered tool results after the current turn.
       const selection = this.ctx.agentDefaultModel.currentSelection()
       const hooks = this.ctx.get("onebotInteraction")
@@ -237,6 +269,17 @@ export class OneBotClient {
     return false
   }
 
+  private rememberSent(id: string | number): void {
+    const key = String(id)
+    if (this.sentMessageIds.has(key)) return
+    this.sentMessageIds.add(key)
+    this.sentMessageOrder.push(key)
+    if (this.sentMessageOrder.length > 4096) {
+      const oldest = this.sentMessageOrder.shift()
+      if (oldest !== undefined) this.sentMessageIds.delete(oldest)
+    }
+  }
+
   private enqueue(key: string, execute: () => Promise<void>): void {
     const pending = (this.queues.get(key) ?? Promise.resolve())
       .then(async () => {
@@ -283,20 +326,13 @@ export class OneBotClient {
       agentCtx.systemPrompt.context({
         name: "onebot:message-source",
         order: 100,
-        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Reply only by calling onebot_reply.`
+        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Answer normally: the final assistant text is sent once this turn is idle. Call onebot_reply only to add a quote, images, or replace that text.`
       })
       agentCtx.tools.register(this.replyTool(reply))
       if (isolated) {
         if (agentCtx.get("sessionPersistence") !== undefined)
           throw new Error("onebot: isolated turn requires a non-persistent host")
         const { turn } = isolated
-        if (turn.context)
-          agentCtx.systemPrompt.context({
-            name: "onebot:turn-context",
-            order: 101,
-            text: turn.context,
-            interpolate: false
-          })
         for (const tool of turn.tools)
           agentCtx.tools.register({
             ...tool,
@@ -386,6 +422,9 @@ export class OneBotClient {
     content.push(
       ...(await saveIncomingImages(this.ctx, imageSources, this.source().requestTimeout))
     )
+    const memory = turn?.context?.()
+    if (memory !== undefined && memory.trim() !== "")
+      content.push({ type: "text", text: memory })
     if (this.stopped || invalidated?.aborted) return
     entry.reply.active = true
     entry.reply.candidate = undefined
@@ -396,6 +435,7 @@ export class OneBotClient {
       agent.cancel({ kind: "hook", reason: "OneBot interaction turn invalidated" })
     }
     invalidated?.addEventListener("abort", cancel, { once: true })
+    const fromSeq = agent.session?.seq ?? 0
     try {
       agent.followup(
         createUserMessage({
@@ -413,9 +453,17 @@ export class OneBotClient {
       entry.reply.sourceMessageId = undefined
       invalidated?.removeEventListener("abort", cancel)
     }
-    const reply = entry.reply.candidate as ReplyCandidate | undefined
+    const candidate = entry.reply.candidate as ReplyCandidate | undefined
     entry.reply.candidate = undefined
-    if (reply === undefined || this.stopped || invalidated?.aborted) return
+    if (this.stopped || invalidated?.aborted) return
+    const fallback =
+      candidate === undefined ? finalAssistantText(agent, fromSeq) : undefined
+    const reply =
+      candidate ??
+      (fallback === undefined
+        ? undefined
+        : { text: fallback, images: [], quote: event.message_id !== undefined })
+    if (reply === undefined) return
     const segments: OneBotSegment[] = []
     if (reply.quote && event.message_id !== undefined)
       segments.push({ type: "reply", data: { id: String(event.message_id) } })
@@ -451,7 +499,9 @@ export class OneBotClient {
       data !== null && typeof data === "object" && "message_id" in data
         ? data.message_id
         : undefined
-    if (!isId(id ?? data)) throw new Error("onebot: send action returned no valid message_id")
+    const messageId = isId(id) ? id : data
+    if (!isId(messageId)) throw new Error("onebot: send action returned no valid message_id")
+    this.rememberSent(messageId)
     if (!observe || !confirmed || !isId(id)) return
     const confirmedAt = Date.now()
     void this.notifyObserver((observer) =>

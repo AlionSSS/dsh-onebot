@@ -29,9 +29,14 @@ await test("DSH settings update reconnects transport and an existing session res
   const calls = []
   let queuedReply
   let inbound
+  let skipReplyTool = false
+  let sessionEvents = []
   const sessionId = "onebot:42:onebot-v11:private:-:-:7"
   const handle = {
     agent: {
+      get session() {
+        return { seq: 0, snapshotEvents: () => sessionEvents }
+      },
       async whenIdle() {
         if (queuedReply) {
           await queuedReply.execute({ text: "received", quote: true })
@@ -40,7 +45,7 @@ await test("DSH settings update reconnects transport and an existing session res
       },
       followup(message) {
         inbound = message
-        queuedReply = replyTool
+        if (!skipReplyTool) queuedReply = replyTool
       }
     },
     async dispose() {}
@@ -292,5 +297,23 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(request.params.message[1].data.text, "received")
     reply(request, ok(458))
   })
+
+  await t.test("final assistant text is sent when onebot_reply is not called", async () => {
+    skipReplyTool = true
+    sessionEvents = [{
+      type: "assistant/message",
+      data: { message: { content: [{ type: "text", text: "fallback reply" }] } }
+    }]
+    const request = await nextReply(400)
+    assert.equal(request.action, "send_private_msg")
+    assert.deepEqual(request.params.message, [
+      { type: "reply", data: { id: "400" } },
+      { type: "text", data: { text: "fallback reply" } }
+    ])
+    reply(request, ok(459))
+    skipReplyTool = false
+    sessionEvents = []
+  })
+
   socket.close()
 })
