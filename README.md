@@ -78,7 +78,7 @@ dsh plugin --profile web add dsh-onebot
 
 - 访问控制顺序为私聊/群聊开关、用户名单、群消息的群名单，最后是唤醒条件。ID 转为字符串后进行匹配；空 allowlist 拒绝全部会话，空 blocklist 允许全部会话
 
-- 唤醒条件：私聊在对方发来消息时直接进入 Agent；群聊在 `groupMentionOnly` 为真时，仅对 @ 机器人、引用机器人已发出的消息、命中 `groupKeywords` 或带 `commandPrefix` 的消息响应，为假时响应全部群消息
+- 唤醒条件：私聊在对方发来消息时直接进入 Agent；群聊在 `groupMentionOnly` 为真时，仅对 @ 机器人、引用机器人已发出的消息、命中 `groupKeywords` 或带 `commandPrefix` 的消息响应，为假时响应全部群消息。记忆命令固定为 `/imem`：群聊命令必须 @ 机器人，私聊命令不需要 @
 
 - 回复默认使用本轮最终 assistant 文本；`onebot_reply` 可覆盖文本、追加图片或引用，同一轮多次调用以后一次为准。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
 
