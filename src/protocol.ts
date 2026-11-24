@@ -227,8 +227,12 @@ export function repliesToSelf(
     if ((typeof id === 'string' || typeof id === 'number') && sentMessageIds.has(String(id)))
       return true
     const sender = segment.data.sender_id ?? segment.data.user_id ?? segment.data.sender
-    return typeof sender === 'string' || typeof sender === 'number'
-      ? String(sender) === selfId
+    const senderId =
+      sender !== null && typeof sender === 'object' && 'user_id' in sender
+        ? (sender as { user_id?: unknown }).user_id
+        : sender
+    return typeof senderId === 'string' || typeof senderId === 'number'
+      ? String(senderId) === selfId
       : false
   })
 }
