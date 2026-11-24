@@ -66,8 +66,8 @@ interface ClientModuleWindow extends Window {
       respondToPrivateHint: '将私聊交给 DSH agent，并回复 tools 驱动运行的最终助手消息。',
       respondToGroup: '回复群聊消息',
       respondToGroupHint: '将群聊交给 DSH agent，并回复其最终助手消息。',
-      quoteReplies: '回复时引用消息',
-      quoteRepliesHint: '开启后，每条出站回复都会引用触发它的入站消息。',
+      quoteReplies: '群聊回复时引用消息',
+      quoteRepliesHint: '开启后，群聊回复会引用触发它的入站消息；私聊始终不引用。',
       groupMentionOnly: '群聊仅响应被叫到',
       groupMentionOnlyHint: '仅处理 @ 机器人、引用机器人消息或命中关键词的群聊消息。',
       groupKeywords: '群聊唤醒关键词',
@@ -133,8 +133,8 @@ interface ClientModuleWindow extends Window {
       respondToGroup: 'Reply to group messages',
       respondToGroupHint:
         'Send group messages to the DSH agent and reply with its final assistant message.',
-      quoteReplies: 'Quote the inbound message',
-      quoteRepliesHint: 'When enabled, every outbound reply quotes the message that triggered it.',
+      quoteReplies: 'Quote inbound messages in groups',
+      quoteRepliesHint: 'When enabled, group replies quote the message that triggered them; private replies never quote.',
       groupMentionOnly: 'Only answer when addressed',
       groupMentionOnlyHint:
         'Only handle group messages that mention the bot, reply to a bot message, or match a keyword.',

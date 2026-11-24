@@ -92,17 +92,25 @@ await test("group commands require an explicit mention, private commands do not"
   assert.equal(commandAllowed(command, { ...base, respondToGroup: false }), false)
 })
 
-await test("quoteReplies controls the outbound reply segment", () => {
-  const event = privateChat("hi")
-  assert.deepEqual(replySegments(event, { text: "ok", images: [] }, true), [
-    { type: "reply", data: { id: "2" } },
+await test("quoteReplies controls only group reply segments", () => {
+  const groupEvent = group("hi")
+  assert.deepEqual(replySegments(groupEvent, { text: "ok", images: [] }, true), [
+    { type: "reply", data: { id: "1" } },
     { type: "text", data: { text: "ok" } }
   ])
-  assert.deepEqual(replySegments(event, { text: "ok", images: [] }, false), [
+  assert.deepEqual(replySegments(groupEvent, { text: "ok", images: [] }, false), [
     { type: "text", data: { text: "ok" } }
   ])
-  assert.deepEqual(replySegments(event, { images: ["https://example.test/a.png"] }, true), [
-    { type: "reply", data: { id: "2" } },
+
+  // Private chat already identifies the addressee, so it never quotes.
+  const privateEvent = privateChat("hi")
+  assert.deepEqual(replySegments(privateEvent, { text: "ok", images: [] }, true), [
+    { type: "text", data: { text: "ok" } }
+  ])
+  assert.deepEqual(replySegments(privateEvent, { text: "ok", images: [] }, false), [
+    { type: "text", data: { text: "ok" } }
+  ])
+  assert.deepEqual(replySegments(privateEvent, { images: ["https://example.test/a.png"] }, true), [
     { type: "image", data: { file: "https://example.test/a.png" } }
   ])
 })

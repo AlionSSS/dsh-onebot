@@ -225,10 +225,7 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(action.action, "send_private_msg")
   assert.deepEqual(action.params, {
     user_id: 7,
-    message: [
-      { type: "reply", data: { id: "123" } },
-      { type: "text", data: { text: "received" } }
-    ]
+    message: [{ type: "text", data: { text: "received" } }]
   })
   await t.test(
     "only the matching successful action response confirms the actual send",
@@ -294,7 +291,7 @@ await test("DSH settings update reconnects transport and an existing session res
     await observerFiber.dispose()
     const request = await nextReply(300)
     assert.equal(events.length, previousCount)
-    assert.equal(request.params.message[1].data.text, "received")
+    assert.equal(request.params.message[0].data.text, "received")
     reply(request, ok(458))
   })
 
@@ -307,7 +304,6 @@ await test("DSH settings update reconnects transport and an existing session res
     const request = await nextReply(400)
     assert.equal(request.action, "send_private_msg")
     assert.deepEqual(request.params.message, [
-      { type: "reply", data: { id: "400" } },
       { type: "text", data: { text: "fallback reply" } }
     ])
     reply(request, ok(459))

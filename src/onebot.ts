@@ -329,7 +329,7 @@ export class OneBotClient {
       agentCtx.systemPrompt.context({
         name: "onebot:message-source",
         order: 100,
-        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Answer normally: the final assistant text is sent once this turn is idle, and whether it quotes the inbound message is a host setting. Call onebot_reply only to send images or replace that text.`
+        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Answer normally: the final assistant text is sent once this turn is idle. Group replies quote the inbound message only when the host enables it; private replies never quote. Call onebot_reply only to send images or replace that text.`
       })
       agentCtx.tools.register(this.replyTool(reply))
       if (isolated) {
@@ -382,7 +382,7 @@ export class OneBotClient {
         },
         quote: {
           type: "boolean",
-          description: "Deprecated: quoting is controlled by the host quoteReplies setting."
+          description: "Deprecated: group quoting is controlled by the host quoteReplies setting."
         }
       },
       output: {

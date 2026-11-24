@@ -296,7 +296,8 @@ export function replySegments(
   quoteReplies: boolean
 ): OneBotSegment[] {
   const segments: OneBotSegment[] = []
-  if (quoteReplies && event.message_id !== undefined)
+  // Private replies never quote: the private chat already identifies the addressee.
+  if (quoteReplies && event.message_type === 'group' && event.message_id !== undefined)
     segments.push({ type: 'reply', data: { id: String(event.message_id) } })
   if (reply.text !== undefined && reply.text !== '')
     segments.push({ type: 'text', data: { text: reply.text } })
