@@ -38,6 +38,7 @@ dsh plugin --profile web add dsh-onebot
 | `commandPrefix`     | 空                      | 可选前缀；出现时从 prompt 移除       |
 | `respondToPrivate`  | `true`                  | 响应私聊                             |
 | `respondToGroup`    | `true`                  | 响应群聊                             |
+| `quoteReplies`      | `true`                  | 每条出站回复是否引用入站消息         |
 | `groupMentionOnly`  | `true`                  | 群聊仅在 @、引用机器人或命中关键词时响应 |
 | `groupKeywords`     | `[]`                    | 群聊唤醒关键词，命中任意一个即响应   |
 | `userAccessMode`    | `disabled`              | `disabled`、`allowlist`、`blocklist` |
@@ -66,6 +67,7 @@ dsh plugin --profile web add dsh-onebot
     commandPrefix: ''
     respondToPrivate: true
     respondToGroup: true
+    quoteReplies: true
     groupMentionOnly: true
     groupKeywords: []
     userAccessMode: disabled
@@ -80,7 +82,7 @@ dsh plugin --profile web add dsh-onebot
 
 - 唤醒条件：私聊在对方发来消息时直接进入 Agent；群聊在 `groupMentionOnly` 为真时，仅对 @ 机器人、引用机器人已发出的消息、命中 `groupKeywords` 或带 `commandPrefix` 的消息响应，为假时响应全部群消息。记忆命令固定为 `/imem`：群聊命令必须 @ 机器人，私聊命令不需要 @
 
-- 回复默认使用本轮最终 assistant 文本；`onebot_reply` 可覆盖文本、追加图片或引用，同一轮多次调用以后一次为准。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
+- 回复默认使用本轮最终 assistant 文本；是否引用入站消息由 `quoteReplies` 统一控制，不依赖工具调用。`onebot_reply` 仅作为可选的图片、改口或替换通道，其 `quote` 参数不再决定引用。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
 
 - 入站图片只接受公网 `http(s)` URL 或带媒体类型的 `data:` URL，限制重定向、总下载时间和字节数后经 DSH attachments 保存 durable ref；不读取 OneBot 机器本地路径，单独 `base64://` 因缺少可信媒体类型而拒绝
 

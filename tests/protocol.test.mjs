@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { accessAllowed, commandAllowed, repliesToSelf } from "../lib/index.js"
+import { accessAllowed, commandAllowed, repliesToSelf, replySegments } from "../lib/index.js"
 
 const base = {
   respondToPrivate: true,
@@ -90,6 +90,21 @@ await test("group commands require an explicit mention, private commands do not"
   )
   assert.equal(commandAllowed(privateChat("/imem profile"), base), true)
   assert.equal(commandAllowed(command, { ...base, respondToGroup: false }), false)
+})
+
+await test("quoteReplies controls the outbound reply segment", () => {
+  const event = privateChat("hi")
+  assert.deepEqual(replySegments(event, { text: "ok", images: [] }, true), [
+    { type: "reply", data: { id: "2" } },
+    { type: "text", data: { text: "ok" } }
+  ])
+  assert.deepEqual(replySegments(event, { text: "ok", images: [] }, false), [
+    { type: "text", data: { text: "ok" } }
+  ])
+  assert.deepEqual(replySegments(event, { images: ["https://example.test/a.png"] }, true), [
+    { type: "reply", data: { id: "2" } },
+    { type: "image", data: { file: "https://example.test/a.png" } }
+  ])
 })
 
 await test("private and group allowlists are still enforced", () => {

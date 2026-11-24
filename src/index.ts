@@ -28,7 +28,14 @@ export type {
   OneBotTurn
 } from "./types"
 export { registerOneBotConfigGateway } from "./gateway"
-export { accessAllowed, commandAllowed, keywordMatched, mentionsSelf, repliesToSelf } from "./protocol"
+export {
+  accessAllowed,
+  commandAllowed,
+  keywordMatched,
+  mentionsSelf,
+  repliesToSelf,
+  replySegments,
+} from "./protocol"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())

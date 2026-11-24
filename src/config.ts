@@ -45,6 +45,7 @@ export const Config: z<Volatile<OneBotConfig>> = z
     commandPrefix: z.string().default("").description("命令前缀（留空表示不启用前缀门控）"),
     respondToPrivate: z.boolean().default(true).description("是否响应私聊消息"),
     respondToGroup: z.boolean().default(true).description("是否响应群聊消息"),
+    quoteReplies: z.boolean().default(true).description("出站回复是否引用入站消息"),
     groupMentionOnly: z
       .boolean()
       .default(true)

@@ -290,8 +290,21 @@ export function accessAllowed(
     (config.commandPrefix !== '' && messageText(event).startsWith(config.commandPrefix))
 }
 
-export function sessionKey(event: OneBotMessageEvent): string {
-  const group = event.message_type === 'group' ? String(event.group_id) : '-'
+export function replySegments(
+  event: OneBotMessageEvent,
+  reply: { text?: string; images: readonly string[] },
+  quoteReplies: boolean
+): OneBotSegment[] {
+  const segments: OneBotSegment[] = []
+  if (quoteReplies && event.message_id !== undefined)
+    segments.push({ type: 'reply', data: { id: String(event.message_id) } })
+  if (reply.text !== undefined && reply.text !== '')
+    segments.push({ type: 'text', data: { text: reply.text } })
+  for (const image of reply.images) segments.push({ type: 'image', data: { file: image } })
+  return segments
+}
+
+export function sessionKey(event: OneBotMessageEvent): string {  const group = event.message_type === 'group' ? String(event.group_id) : '-'
   const temporaryTarget =
     event.message_type === 'private' && event.sub_type === 'group' && event.target_id !== undefined
       ? String(event.target_id)

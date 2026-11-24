@@ -78,6 +78,8 @@ export interface OneBotConfig {
   commandPrefix: string
   respondToPrivate: boolean
   respondToGroup: boolean
+  /** Quote the inbound message on every outbound reply. */
+  quoteReplies: boolean
   /** Group chats only answer when addressed: mention, reply to the bot, or a keyword. */
   groupMentionOnly: boolean
   /** Literal keywords that wake a group chat when groupMentionOnly is true. */

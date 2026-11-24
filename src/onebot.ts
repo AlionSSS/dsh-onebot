@@ -23,6 +23,7 @@ import {
   parseEvent,
   commandAllowed,
   replyAllowed,
+  replySegments,
   sessionKey,
   type OneBotMessageEvent
 } from "./protocol"
@@ -328,7 +329,7 @@ export class OneBotClient {
       agentCtx.systemPrompt.context({
         name: "onebot:message-source",
         order: 100,
-        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Answer normally: the final assistant text is sent once this turn is idle. Call onebot_reply only to add a quote, images, or replace that text.`
+        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, user_id=${String(event.user_id)}${event.group_id === undefined ? "" : `, group_id=${String(event.group_id)}`}${temporaryTarget}. Answer normally: the final assistant text is sent once this turn is idle, and whether it quotes the inbound message is a host setting. Call onebot_reply only to send images or replace that text.`
       })
       agentCtx.tools.register(this.replyTool(reply))
       if (isolated) {
@@ -381,7 +382,7 @@ export class OneBotClient {
         },
         quote: {
           type: "boolean",
-          description: "Quote the inbound message in the reply. Defaults to true when it has an ID."
+          description: "Deprecated: quoting is controlled by the host quoteReplies setting."
         }
       },
       output: {
@@ -466,12 +467,7 @@ export class OneBotClient {
         ? undefined
         : { text: fallback, images: [], quote: event.message_id !== undefined })
     if (reply === undefined) return
-    const segments: OneBotSegment[] = []
-    if (reply.quote && event.message_id !== undefined)
-      segments.push({ type: "reply", data: { id: String(event.message_id) } })
-    if (reply.text !== undefined && reply.text !== "")
-      segments.push({ type: "text", data: { text: reply.text } })
-    for (const image of reply.images) segments.push({ type: "image", data: { file: image } })
+    const segments = replySegments(event, reply, this.source().quoteReplies)
     await this.sendReply(event, segments, true, turn)
   }
 
