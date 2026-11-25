@@ -28,6 +28,7 @@ import {
   type OneBotMessageEvent
 } from "./protocol"
 import { saveIncomingImages } from "./images"
+import { resolveModelSelection, type ModelSelection } from "./model-selection"
 import { createOneBotTransport, type OneBotTransport } from "./transport"
 import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotTurn } from "./types"
 
@@ -119,6 +120,11 @@ export class OneBotClient {
     )
   }
 
+  /** Bot-level chat model; an empty provider/model pair inherits the DSH default. */
+  private modelSelection(): ModelSelection {
+    return resolveModelSelection(this.ctx.agentDefaultModel.currentSelection(), this.source())
+  }
+
   start(): void {
     this.stopped = false
     this.transport.start()
@@ -202,7 +208,7 @@ export class OneBotClient {
     this.enqueue(key, async () => {
       if (!accessAllowed(event, this.source(), this.sentMessageIds)) return
       // Persistent host history can retain rendered tool results after the current turn.
-      const selection = this.ctx.agentDefaultModel.currentSelection()
+      const selection = this.modelSelection()
       const hooks = this.ctx.get("onebotInteraction")
       const turn =
         this.ctx.get("sessionPersistence") === undefined
@@ -316,7 +322,7 @@ export class OneBotClient {
     }
   ): Promise<SessionEntry> {
     if (this.stopped) throw new Error("onebot: client is stopped")
-    const selection = isolated?.selection ?? this.ctx.agentDefaultModel.currentSelection()
+    const selection = isolated?.selection ?? this.modelSelection()
     const sessionId = SessionId(key)
     const reply: ReplyState = { active: false }
     const setup: AgentSetup = (agentCtx, agent) => {

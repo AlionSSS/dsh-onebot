@@ -43,6 +43,14 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .step(1)
       .description("心跳超时（毫秒，0 表示禁用）"),
     commandPrefix: z.string().default("").description("命令前缀（留空表示不启用前缀门控）"),
+    modelProvider: z
+      .string()
+      .default("")
+      .description("机器人级对话模型供应商路由；留空继承 DSH 当前默认模型"),
+    model: z
+      .string()
+      .default("")
+      .description("机器人级对话模型 ID；留空继承 DSH 当前默认模型"),
     respondToPrivate: z.boolean().default(true).description("是否响应私聊消息"),
     respondToGroup: z.boolean().default(true).description("是否响应群聊消息"),
     quoteReplies: z

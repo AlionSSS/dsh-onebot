@@ -28,6 +28,7 @@ export type {
   OneBotTurn
 } from "./types"
 export { registerOneBotConfigGateway } from "./gateway"
+export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {
   accessAllowed,
   commandAllowed,

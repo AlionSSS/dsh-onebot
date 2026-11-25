@@ -76,6 +76,10 @@ export interface OneBotConfig {
   requestTimeout: number
   heartbeatTimeout: number
   commandPrefix: string
+  /** DSH provider route for this bot; empty means inherit the current DSH default. */
+  modelProvider: string
+  /** DSH model id for this bot; empty means inherit the current DSH default. */
+  model: string
   respondToPrivate: boolean
   respondToGroup: boolean
   /** Quote the inbound message on group replies; private replies never quote. */
