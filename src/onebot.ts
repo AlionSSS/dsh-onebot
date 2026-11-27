@@ -20,6 +20,7 @@ import {
   isMessageEvent,
   messageContent,
   messageSegments,
+  messageText,
   parseEvent,
   commandAllowed,
   replyAllowed,
@@ -30,6 +31,7 @@ import {
 } from "./protocol"
 import { saveIncomingImages } from "./images"
 import { resolveModelSelection, type ModelSelection } from "./model-selection"
+import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import { createOneBotTransport, type OneBotTransport } from "./transport"
 import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotTurn } from "./types"
 
@@ -183,6 +185,19 @@ export class OneBotClient {
     const config = this.source()
     if (!replyAllowed(event, config)) return
     const key = sessionKey(event)
+    // Local session maintenance never reaches the interaction hook or the Agent.
+    const control = sessionControlOf(messageText(event))
+    if (control !== undefined) {
+      if (event.message_type === "private" && event.sub_type !== "friend") return
+      if (!commandAllowed(event, config)) return
+      if (event.message_id === undefined || this.duplicate(event)) return
+      this.enqueue(key, async () => {
+        const text = await this.runSessionControl(event, key, control)
+        if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
+          await this.sendReply(event, [{ type: "text", data: { text } }], false)
+      })
+      return
+    }
     const interaction = this.ctx.get("onebotInteraction")
     let command
     try {
@@ -335,6 +350,47 @@ export class OneBotClient {
     const now = Date.now()
     const fresh = rows.filter((row) => now - row.at <= groupContextMaxAgeMs)
     return fresh.length === 0 ? undefined : fresh.map((row) => row.text).join("\n")
+  }
+
+  /**
+   * `/reset` drops the conversation for this chat; `/new` starts an empty one
+   * and archives the previous store first. Both are destructive, so a group
+   * requires the sender to be its owner or an admin.
+   */
+  private async runSessionControl(
+    event: OneBotMessageEvent,
+    key: string,
+    action: SessionControlAction
+  ): Promise<string> {
+    const sender = event.raw.sender
+    const role =
+      sender !== null && typeof sender === "object" && "role" in sender
+        ? (sender as { role?: unknown }).role
+        : undefined
+    if (event.message_type === "group" && role !== "owner" && role !== "admin")
+      return "只有群主或管理员可以重置会话。"
+    const entry = this.sessions.get(key)
+    this.sessions.delete(key)
+    this.sessionPromises.delete(key)
+    if (entry !== undefined) {
+      try {
+        await entry.handle.dispose()
+      } catch {
+        this.ctx.logger.warn("onebot: failed to dispose the session being reset")
+      }
+    }
+    let dropped: DroppedSession = { removed: false }
+    try {
+      dropped = await dropStoredSession(key, { archive: action === "new" })
+    } catch {
+      this.ctx.logger.warn("onebot: failed to remove the persisted session")
+    }
+    // A reset also forgets the unaddressed remarks waiting for the next turn;
+    // a new session keeps them so the conversation can carry over.
+    if (action === "reset") this.groupContext.delete(groupContextKey(event))
+    return action === "reset"
+      ? `会话已清空${dropped.removed ? "（含落盘记录）" : ""}，下一条消息起从零开始。`
+      : `已新开空会话${dropped.removed ? "，旧会话已归档" : ""}。`
   }
 
   private rememberSent(id: string | number): void {

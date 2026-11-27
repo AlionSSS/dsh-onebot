@@ -39,6 +39,14 @@ export {
   senderLabel,
   sessionKey,
 } from "./protocol"
+export {
+  dropStoredSession,
+  escapeSessionDirectory,
+  sessionControlOf,
+  sessionStorageRoot,
+  type DroppedSession,
+  type SessionControlAction
+} from "./session-control"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())
