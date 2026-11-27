@@ -305,11 +305,18 @@ export function replySegments(
   return segments
 }
 
-export function sessionKey(event: OneBotMessageEvent): string {  const group = event.message_type === 'group' ? String(event.group_id) : '-'
+/**
+ * A group is one conversation: every member reads and writes the same session,
+ * so one member's turn stays visible to the next. Private chat (including the
+ * temporary kind) belongs to a single peer.
+ */
+export function sessionKey(event: OneBotMessageEvent): string {
+  const group = event.message_type === 'group' ? String(event.group_id) : '-'
   const temporaryTarget =
     event.message_type === 'private' && event.sub_type === 'group' && event.target_id !== undefined
       ? String(event.target_id)
       : '-'
+  const peer = event.message_type === 'group' ? '-' : String(event.user_id)
   return [
     'onebot',
     event.self_id,
@@ -317,8 +324,32 @@ export function sessionKey(event: OneBotMessageEvent): string {  const group = e
     event.message_type,
     group,
     temporaryTarget,
-    event.user_id
+    peer
   ]
     .map((part) => encodeURIComponent(String(part)))
     .join(':')
+}
+
+const senderLabelMaxChars = 40
+
+/**
+ * Labels a group message with its sender so a shared group session can still
+ * attribute each turn. Nicknames are member-controlled text: control characters
+ * are dropped, brackets removed, and the length capped.
+ */
+export function senderLabel(event: OneBotMessageEvent): string {
+  const sender = event.raw.sender
+  const raw =
+    isRecord(sender) && typeof sender.card === 'string' && sender.card.trim() !== ''
+      ? sender.card
+      : isRecord(sender) && typeof sender.nickname === 'string'
+        ? sender.nickname
+        : ''
+  const name = raw
+    .replace(/\p{Cc}+/gu, ' ')
+    .replace(/[[\]]/g, '')
+    .trim()
+    .slice(0, senderLabelMaxChars)
+  const userId = String(event.user_id)
+  return name === '' ? `[${userId}]` : `[${name}(${userId})]`
 }

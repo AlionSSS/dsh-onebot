@@ -26,6 +26,7 @@ const editableKeys = new Set<keyof OneBotEditableConfig>([
   "respondToGroup",
   "quoteReplies",
   "groupMentionOnly",
+  "groupContextEnabled",
   "groupKeywords",
   "userAccessMode",
   "userIds",

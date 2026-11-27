@@ -36,6 +36,8 @@ export {
   mentionsSelf,
   repliesToSelf,
   replySegments,
+  senderLabel,
+  sessionKey,
 } from "./protocol"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {

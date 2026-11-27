@@ -70,6 +70,9 @@ interface ClientModuleWindow extends Window {
       quoteRepliesHint: '开启后，群聊回复会引用触发它的入站消息；私聊始终不引用。',
       groupMentionOnly: '群聊仅响应被叫到',
       groupMentionOnlyHint: '仅处理 @ 机器人、引用机器人消息或命中关键词的群聊消息。',
+      groupContextEnabled: '群聊未唤醒消息带入上下文',
+      groupContextEnabledHint:
+        '开启后，未被叫到的群聊消息会作为前文出现在下一次群聊回复里；只保留内存中最近的消息，不会额外唤醒模型。',
       groupKeywords: '群聊唤醒关键词',
       groupKeywordsHint: '每行一个关键词；群聊消息命中任意一个即视为叫到机器人。',
       userAccessMode: '用户访问模式',
@@ -138,6 +141,9 @@ interface ClientModuleWindow extends Window {
       groupMentionOnly: 'Only answer when addressed',
       groupMentionOnlyHint:
         'Only handle group messages that mention the bot, reply to a bot message, or match a keyword.',
+      groupContextEnabled: 'Carry unaddressed group messages',
+      groupContextEnabledHint:
+        'When enabled, group messages that did not address the bot appear as earlier context in the next group reply. Kept in memory only; no extra model turn.',
       groupKeywords: 'Group wake keywords',
       groupKeywordsHint:
         'One keyword per line; any match counts as addressing the bot in a group.',
@@ -169,6 +175,7 @@ interface ClientModuleWindow extends Window {
       ['respondToGroup', 'boolean'],
       ['quoteReplies', 'boolean'],
       ['groupMentionOnly', 'boolean'],
+      ['groupContextEnabled', 'boolean'],
       ['groupKeywords', 'textarea'],
       ['userAccessMode', 'accessMode'],
       ['userIds', 'textarea'],

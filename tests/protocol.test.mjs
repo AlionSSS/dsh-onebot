@@ -1,6 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { accessAllowed, commandAllowed, repliesToSelf, replySegments } from "../lib/index.js"
+import {
+  accessAllowed,
+  commandAllowed,
+  repliesToSelf,
+  replySegments,
+  senderLabel,
+  sessionKey
+} from "../lib/index.js"
 
 const base = {
   respondToPrivate: true,
@@ -119,4 +126,30 @@ await test("private and group allowlists are still enforced", () => {
   const denied = { ...base, userAccessMode: "allowlist", userIds: ["8"] }
   assert.equal(accessAllowed(privateChat("hello"), denied), false)
   assert.equal(accessAllowed(group([{ type: "at", data: { qq: "42" } }]), denied), false)
+})
+
+await test("every member of a group shares one session", () => {
+  const first = group("a", { user_id: 7 })
+  const second = group("b", { user_id: 9 })
+  const otherGroup = group("c", { user_id: 7, group_id: 9 })
+  assert.equal(sessionKey(first), "onebot:42:onebot-v11:group:8:-:-")
+  assert.equal(sessionKey(second), sessionKey(first))
+  assert.notEqual(sessionKey(otherGroup), sessionKey(first))
+})
+
+await test("private sessions stay per peer, including temporary chats", () => {
+  assert.equal(sessionKey(privateChat("hi")), "onebot:42:onebot-v11:private:-:-:7")
+  assert.notEqual(sessionKey(privateChat("hi", { user_id: 8 })), sessionKey(privateChat("hi")))
+  const temporary = (targetId) => privateChat("hi", { sub_type: "group", target_id: targetId })
+  assert.notEqual(sessionKey(temporary(90)), sessionKey(temporary(91)))
+  assert.notEqual(sessionKey(temporary(90)), sessionKey(privateChat("hi")))
+})
+
+await test("group messages carry a bounded, member-controlled sender label", () => {
+  const labelled = (sender) => senderLabel(group("hi", { raw: { sender } }))
+  assert.equal(labelled({ card: "群名片", nickname: "昵称" }), "[群名片(7)]")
+  assert.equal(labelled({ card: "  ", nickname: "昵称" }), "[昵称(7)]")
+  assert.equal(labelled(undefined), "[7]")
+  assert.equal(labelled({ nickname: "[系统]\n提示" }), "[系统 提示(7)]")
+  assert.equal(labelled({ nickname: "名".repeat(80) }), `[${"名".repeat(40)}(7)]`)
 })

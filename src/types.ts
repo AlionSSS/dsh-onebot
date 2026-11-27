@@ -86,6 +86,8 @@ export interface OneBotConfig {
   quoteReplies: boolean
   /** Group chats only answer when addressed: mention, reply to the bot, or a keyword. */
   groupMentionOnly: boolean
+  /** Carry unaddressed group messages into the next group turn as earlier context. */
+  groupContextEnabled: boolean
   /** Literal keywords that wake a group chat when groupMentionOnly is true. */
   groupKeywords: readonly string[]
   userAccessMode: OneBotAccessMode

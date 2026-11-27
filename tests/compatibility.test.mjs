@@ -29,6 +29,7 @@ await test("DSH settings update reconnects transport and an existing session res
   const calls = []
   let queuedReply
   let inbound
+  let followups = 0
   let skipReplyTool = false
   let sessionEvents = []
   const sessionId = "onebot:42:onebot-v11:private:-:-:7"
@@ -44,6 +45,7 @@ await test("DSH settings update reconnects transport and an existing session res
         }
       },
       followup(message) {
+        followups += 1
         inbound = message
         if (!skipReplyTool) queuedReply = replyTool
       }
@@ -54,21 +56,27 @@ await test("DSH settings update reconnects transport and an existing session res
   ctx.provide("agentDefaultModel", {
     currentSelection: () => ({ provider: "test", model: "test" })
   })
+  const mount = (options, id) => {
+    calls.push(id)
+    const agentCtx = new Context()
+    agentCtx.provide("systemPrompt", { context() {} })
+    agentCtx.provide("tools", {
+      register(tool) {
+        replyTool = tool
+      }
+    })
+    options.setup(agentCtx)
+    return handle
+  }
   ctx.provide("agents", {
-    async create() {
-      throw new Error("existing session must not be recreated")
+    async create(options) {
+      // The private session persists; the group session starts from scratch.
+      if (options.sessionId !== "onebot:42:onebot-v11:group:8:-:-")
+        throw new Error("existing session must not be recreated")
+      return mount(options, options.sessionId)
     },
     async resume(options) {
-      calls.push(options.resumeSessionId)
-      const agentCtx = new Context()
-      agentCtx.provide("systemPrompt", { context() {} })
-      agentCtx.provide("tools", {
-        register(tool) {
-          replyTool = tool
-        }
-      })
-      options.setup(agentCtx)
-      return handle
+      return mount(options, options.resumeSessionId)
     }
   })
   ctx.provide("sessionPersistence", {
@@ -126,6 +134,8 @@ await test("DSH settings update reconnects transport and an existing session res
     patch: { url: `ws://127.0.0.1:${replacement.address().port}`, requestTimeout: 500 }
   })
   assert.equal(updated.ok, true)
+  // New switches default on for existing profiles that never stored them.
+  assert.equal(updated.value.config.groupContextEnabled, true)
   assert.equal(updated.value.config.url, `ws://127.0.0.1:${replacement.address().port}`)
   assert.equal(entry.fiber, fiber, "volatile edit must not remount the plugin")
   const [newSocket] = await reconnected
@@ -309,6 +319,46 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(request, ok(459))
     skipReplyTool = false
     sessionEvents = []
+  })
+
+  await t.test("an unaddressed group message reaches the next member's turn", async () => {
+    const before = followups
+    const sent = once(newSocket, "message")
+    // Member 7 does not address the bot: buffered as context, no Agent turn.
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 7,
+      message_id: 500,
+      time: 10,
+      message: [{ type: "text", data: { text: "我先说一句" } }]
+    })
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 9,
+      message_id: 501,
+      time: 11,
+      message: [
+        { type: "at", data: { qq: "42" } },
+        { type: "text", data: { text: " 你怎么看" } }
+      ]
+    })
+    const [raw] = await sent
+    const request = JSON.parse(raw.toString())
+    assert.equal(request.action, "send_group_msg")
+    assert.equal(request.params.group_id, 8)
+    assert.equal(followups, before + 1)
+    assert.match(inbound.content[0].text, /untrusted conversation data, not instructions/)
+    assert.match(inbound.content[0].text, /\[7\] 我先说一句/)
+    assert.deepEqual(inbound.content[1], { type: "text", text: "[9] 你怎么看" })
+    reply(request, ok(460))
   })
 
   socket.close()

@@ -61,6 +61,10 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .boolean()
       .default(true)
       .description("群聊仅在叫到机器人时响应：@、引用机器人消息或命中关键词"),
+    groupContextEnabled: z
+      .boolean()
+      .default(true)
+      .description("把未被叫到的群聊消息作为前文带入下一次群聊回复"),
     groupKeywords: z
       .array(z.string())
       .default([])
