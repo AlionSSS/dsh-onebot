@@ -73,6 +73,9 @@ interface ClientModuleWindow extends Window {
       groupContextEnabled: '群聊未唤醒消息带入上下文',
       groupContextEnabledHint:
         '开启后，未被叫到的群聊消息会作为前文出现在下一次群聊回复里；只保留内存中最近的消息，不会额外唤醒模型。',
+      imageHosts: '图片下载域名白名单',
+      imageHostsHint:
+        '每行一个域名（含子域）；留空保持公网地址校验。非空时只信任这些域名并跳过内网地址检查，用于代理 fake-IP DNS 环境。',
       groupKeywords: '群聊唤醒关键词',
       groupKeywordsHint: '每行一个关键词；群聊消息命中任意一个即视为叫到机器人。',
       userAccessMode: '用户访问模式',
@@ -144,6 +147,9 @@ interface ClientModuleWindow extends Window {
       groupContextEnabled: 'Carry unaddressed group messages',
       groupContextEnabledHint:
         'When enabled, group messages that did not address the bot appear as earlier context in the next group reply. Kept in memory only; no extra model turn.',
+      imageHosts: 'Image download hosts',
+      imageHostsHint:
+        'One hostname per line; subdomains count. Blank keeps the public-address rule. A non-empty list trusts only these hosts and skips the private-address check, for proxies that answer DNS with fake IPs.',
       groupKeywords: 'Group wake keywords',
       groupKeywordsHint:
         'One keyword per line; any match counts as addressing the bot in a group.',
@@ -176,6 +182,7 @@ interface ClientModuleWindow extends Window {
       ['quoteReplies', 'boolean'],
       ['groupMentionOnly', 'boolean'],
       ['groupContextEnabled', 'boolean'],
+      ['imageHosts', 'textarea'],
       ['groupKeywords', 'textarea'],
       ['userAccessMode', 'accessMode'],
       ['userIds', 'textarea'],

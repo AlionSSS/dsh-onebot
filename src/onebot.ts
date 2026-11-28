@@ -349,12 +349,19 @@ export class OneBotClient {
     let images: readonly ImageAttachmentRef[] = []
     if (sources.length > 0) {
       try {
-        images = (await saveIncomingImages(this.ctx, sources, this.source().requestTimeout)).map(
-          (block) => block.attachment
-        )
-      } catch {
+        images = (
+          await saveIncomingImages(
+            this.ctx,
+            sources,
+            this.source().requestTimeout,
+            config.imageHosts
+          )
+        ).map((block) => block.attachment)
+      } catch (error) {
         // A failed download must not lose the text the next turn still needs.
-        this.ctx.logger.warn("onebot: group context image skipped")
+        this.ctx.logger.warn(
+          `onebot: group context image skipped: ${error instanceof Error ? error.message : String(error)}`
+        )
       }
     }
     const key = groupContextKey(event)
@@ -610,7 +617,12 @@ export class OneBotClient {
     const body = event.message_type === "group" ? `${senderLabel(event)} ${text}`.trim() : text
     if (body !== "") content.push({ type: "text", text: body })
     content.push(
-      ...(await saveIncomingImages(this.ctx, imageSources, this.source().requestTimeout))
+      ...(await saveIncomingImages(
+        this.ctx,
+        imageSources,
+        this.source().requestTimeout,
+        this.source().imageHosts
+      ))
     )
     const memory = turn?.context?.()
     if (memory !== undefined && memory.trim() !== "")

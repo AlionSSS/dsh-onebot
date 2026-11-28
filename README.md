@@ -41,6 +41,7 @@ dsh plugin --profile web add dsh-onebot
 | `quoteReplies`      | `true`                  | 群聊回复是否引用入站消息；私聊始终不引用 |
 | `groupMentionOnly`  | `true`                  | 群聊仅在 @、引用机器人或命中关键词时响应 |
 | `groupContextEnabled` | `true`                | 未被叫到的群聊消息是否作为前文带入下一次群聊回复 |
+| `imageHosts`        | `[]`                    | 允许下载入站图片的域名（含子域）；非空时只信任这些域名并跳过内网地址校验 |
 | `groupKeywords`     | `[]`                    | 群聊唤醒关键词，命中任意一个即响应   |
 | `userAccessMode`    | `disabled`              | `disabled`、`allowlist`、`blocklist` |
 | `userIds`           | `[]`                    | 用户 ID 列表                         |
@@ -52,6 +53,8 @@ dsh plugin --profile web add dsh-onebot
 数组在设置 UI 中每行一个 ID，保存时去空白并且去重。token/secret 存入 DSH credentials，配置只保存引用名称。
 
 `modelProvider` 与 `model` 必须同时填写才会覆盖 DSH 的默认模型；只填一个时按未填写处理，机器人继续继承默认值。该覆盖只作用于本机器人，不做会话级区分；选中的模型不可用时直接失败，不回退到其他模型。
+
+入站图片默认只允许公网地址，用于阻断 SSRF。若本机 DNS 被代理（如 Clash/mihomo）接管并返回 fake-IP（`198.18.0.0/15`），地址校验会拒绝 QQ 图片域名；此时在 `imageHosts` 中显式列出可信域名，下载改为只信任该名单并跳过地址校验，重定向目标同样必须命中名单。留空则保持原有严格校验。
 
 设置通过 DSH Loader 的 volatile 配置实时生效，保存后重连传输，不重建已有 Agent 会话；设置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`。
 
@@ -75,6 +78,7 @@ dsh plugin --profile web add dsh-onebot
     quoteReplies: true
     groupMentionOnly: true
     groupContextEnabled: true
+    imageHosts: []
     groupKeywords: []
     userAccessMode: disabled
     userIds: []

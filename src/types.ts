@@ -88,6 +88,12 @@ export interface OneBotConfig {
   groupMentionOnly: boolean
   /** Carry unaddressed group messages into the next group turn as earlier context. */
   groupContextEnabled: boolean
+  /**
+   * Hostnames allowed to serve inbound images, exact or subdomain. Empty keeps the
+   * public-address rule; a non-empty list is trusted outright, which also covers proxies that
+   * answer DNS with fake-IP addresses.
+   */
+  imageHosts: readonly string[]
   /** Literal keywords that wake a group chat when groupMentionOnly is true. */
   groupKeywords: readonly string[]
   userAccessMode: OneBotAccessMode

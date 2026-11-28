@@ -65,6 +65,12 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .boolean()
       .default(true)
       .description("把未被叫到的群聊消息作为前文带入下一次群聊回复"),
+    imageHosts: z
+      .array(z.string())
+      .default([])
+      .description(
+        "允许下载图片的域名白名单（含子域）；留空保持公网地址校验，非空时只接受这些主机并跳过内网地址检查，适配代理 fake-IP DNS"
+      ),
     groupKeywords: z
       .array(z.string())
       .default([])

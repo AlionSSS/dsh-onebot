@@ -68,13 +68,39 @@ function isPublicAddress(address: string): boolean {
   )
 }
 
-async function publicImageUrl(source: string): Promise<URL> {
+/**
+ * Whether a host may serve an inbound image. An empty list keeps the public-address rule; a
+ * non-empty list is an explicit trust decision that also covers proxy fake-IP answers.
+ */
+export function imageHostAllowed(
+  hostname: string,
+  allowedHosts: readonly string[] | undefined
+): boolean {
+  if (allowedHosts === undefined || allowedHosts.length === 0) return true
+  const host = hostname.toLowerCase()
+  return allowedHosts.some((entry) => {
+    const allowed = entry.trim().toLowerCase()
+    return allowed !== '' && (host === allowed || host.endsWith(`.${allowed}`))
+  })
+}
+
+async function publicImageUrl(
+  source: string,
+  allowedHosts: readonly string[] | undefined
+): Promise<URL> {
   const url = new URL(source)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('onebot: image URL must use http or https')
   }
   if (url.username !== '' || url.password !== '')
     throw new Error('onebot: image URL must not contain credentials')
+  if (allowedHosts !== undefined && allowedHosts.length > 0) {
+    // The allowlist is the trust boundary here: proxies answer with fake-IP addresses, so the
+    // address rule cannot tell a CDN from an internal host. A listed host is trusted outright.
+    if (!imageHostAllowed(url.hostname, allowedHosts))
+      throw new Error(`onebot: image host ${url.hostname} is not allowed`)
+    return url
+  }
   if (isIP(url.hostname) !== 0 && !isPublicAddress(url.hostname)) {
     throw new Error('onebot: image URL must use a public address')
   }
@@ -108,22 +134,26 @@ function dataImage(source: string, maxBytes: number): SaveImageAttachment {
 async function httpImage(
   source: string,
   maxBytes: number,
-  timeoutMs: number
+  timeoutMs: number,
+  allowedHosts: readonly string[] | undefined
 ): Promise<SaveImageAttachment> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // Only the strict mode needs the pinning lookup: an allowlisted host is trusted regardless of
+  // the address its proxy hands back.
+  const strict = allowedHosts === undefined || allowedHosts.length === 0
   try {
-    let url = await publicImageUrl(source)
+    let url = await publicImageUrl(source, allowedHosts)
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const response = await fetch(url, {
-        dispatcher: PUBLIC_IMAGE_AGENT,
+        ...(strict ? { dispatcher: PUBLIC_IMAGE_AGENT } : {}),
         redirect: 'manual',
         signal: controller.signal
       })
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location')
         if (location === null) throw new Error('onebot: image redirect has no location')
-        url = await publicImageUrl(new URL(location, url).href)
+        url = await publicImageUrl(new URL(location, url).href, allowedHosts)
         continue
       }
       if (!response.ok) throw new Error(`onebot: image download failed (${response.status})`)
@@ -157,7 +187,8 @@ async function httpImage(
 export async function saveIncomingImages(
   ctx: Context,
   sources: readonly string[],
-  requestTimeout: number
+  requestTimeout: number,
+  allowedHosts?: readonly string[]
 ): Promise<
   Array<{ type: 'image'; attachment: Awaited<ReturnType<Context['attachments']['saveImage']>> }>
 > {
@@ -175,7 +206,7 @@ export async function saveIncomingImages(
         ? (() => {
             throw new Error('onebot: bare base64 image requires a declared media type')
           })()
-        : await httpImage(source, limits.maxImageBytes, requestTimeout)
+        : await httpImage(source, limits.maxImageBytes, requestTimeout, allowedHosts)
     total += input.data.byteLength
     if (total > limits.maxMessageImageBytes) {
       throw new Error(`onebot: message images exceed ${limits.maxMessageImageBytes} bytes`)

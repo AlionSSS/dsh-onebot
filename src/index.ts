@@ -28,6 +28,7 @@ export type {
   OneBotTurn
 } from "./types"
 export { registerOneBotConfigGateway } from "./gateway"
+export { imageHostAllowed, saveIncomingImages } from "./images"
 export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {
   accessAllowed,
@@ -37,7 +38,7 @@ export {
   repliesToSelf,
   replySegments,
   senderLabel,
-  sessionKey,
+  sessionKey
 } from "./protocol"
 export {
   dropStoredSession,

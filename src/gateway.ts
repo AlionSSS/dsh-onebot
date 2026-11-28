@@ -27,6 +27,7 @@ const editableKeys = new Set<keyof OneBotEditableConfig>([
   "quoteReplies",
   "groupMentionOnly",
   "groupContextEnabled",
+  "imageHosts",
   "groupKeywords",
   "userAccessMode",
   "userIds",
@@ -90,6 +91,15 @@ function validatePatch(patch: OneBotConfigPatch): void {
       patch.groupKeywords.some((keyword) => typeof keyword !== "string" || keyword.trim() === ""))
   ) {
     throw new Error("onebot: groupKeywords must be an array of non-empty strings")
+  }
+  if (
+    patch.imageHosts !== undefined &&
+    (!Array.isArray(patch.imageHosts) ||
+      patch.imageHosts.some(
+        (host) => typeof host !== "string" || host.trim() === "" || /[\s/:]/.test(host.trim())
+      ))
+  ) {
+    throw new Error("onebot: imageHosts must list bare hostnames without scheme, port or path")
   }
 }
 
