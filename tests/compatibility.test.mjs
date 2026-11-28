@@ -84,7 +84,25 @@ await test("DSH settings update reconnects transport and an existing session res
       return [{ header: { id: sessionId } }]
     }
   })
-  ctx.provide("attachments", { imageLimits: { maxImagesPerMessage: 4 } })
+  let savedImages = 0
+  ctx.provide("attachments", {
+    imageLimits: {
+      maxImagesPerMessage: 4,
+      maxImageBytes: 1024 * 1024,
+      maxMessageImageBytes: 4 * 1024 * 1024
+    },
+    async validateImage() {},
+    async saveImage(input) {
+      savedImages += 1
+      return {
+        attachmentId: `sha256:test-${savedImages}`,
+        mediaType: input.mediaType,
+        width: 1,
+        height: 1,
+        bytes: input.data.byteLength
+      }
+    }
+  })
   ctx.provide("systemPrompt", {})
   ctx.provide("tools", {})
   ctx.provide("webServer", {
@@ -359,6 +377,53 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.match(inbound.content[0].text, /\[7\] 我先说一句/)
     assert.deepEqual(inbound.content[1], { type: "text", text: "[9] 你怎么看" })
     reply(request, ok(460))
+  })
+
+  await t.test("an unaddressed group image reaches the next member's turn", async () => {
+    const before = followups
+    const sent = once(newSocket, "message")
+    // A picture posted without addressing the bot is context, not a turn.
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 7,
+      message_id: 600,
+      time: 20,
+      message: [
+        {
+          type: "image",
+          data: {
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
+          }
+        }
+      ]
+    })
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 9,
+      message_id: 601,
+      time: 21,
+      message: [
+        { type: "at", data: { qq: "42" } },
+        { type: "text", data: { text: " 图里是什么" } }
+      ]
+    })
+    const [raw] = await sent
+    const request = JSON.parse(raw.toString())
+    assert.equal(followups, before + 1)
+    assert.match(inbound.content[0].text, /\[7\] \[image\]/)
+    const image = inbound.content.find((block) => block.type === "image")
+    assert.ok(image, "the earlier image must reach the model as an image block")
+    assert.equal(image.attachment.mediaType, "image/png")
+    assert.equal(inbound.content[2].text, "[9] 图里是什么")
+    reply(request, ok(461))
   })
 
   socket.close()
