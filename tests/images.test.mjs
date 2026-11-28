@@ -77,27 +77,6 @@ await test("the allowlist matches exact hosts, subdomains and only those", () =>
   assert.equal(imageHostAllowed("gchat.qpic.cn", [" evil.test ", ""]), false)
 })
 
-await test("animated sources keep their original bytes for viewing", async (t) => {
-  const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")
-  const { ctx, root } = await harness()
-  t.after(() => rm(root, { recursive: true, force: true }))
-  await saveIncomingImages(ctx, [`data:image/gif;base64,${gif.toString("base64")}`], 3000)
-  const originals = (await readdir(join(root, "attachments", "v1", "view", "originals"), {
-    recursive: true
-  })).filter((name) => name.endsWith(".gif"))
-  assert.equal(originals.length, 1)
-  assert.deepEqual(await readFile(join(root, "attachments", "v1", "view", "originals", originals[0])), gif)
-
-  // A still image is stored byte-identically, so it needs no second copy.
-  const still = await harness()
-  t.after(() => rm(still.root, { recursive: true, force: true }))
-  await saveIncomingImages(still.ctx, [`data:image/png;base64,${PNG.toString("base64")}`], 3000)
-  await assert.rejects(
-    readdir(join(still.root, "attachments", "v1", "view", "originals")),
-    /ENOENT/
-  )
-})
-
 await test("inbound image downloads follow the allowlist instead of the address rule", async (t) => {
   const server = createServer((request, response) => {
     if (request.url === "/redirect.png") {

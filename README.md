@@ -102,8 +102,6 @@ dsh plugin --profile web add dsh-onebot
 
 - 图片保存后会在 attachments 根目录的 `view/<YYYYMMDD>/` 下建一个硬链接，文件名为 `<HHmmss>-<哈希前8位>.<png|jpg|webp|gif>`，可直接双击查看；同一份字节只占一个对象，硬链接失败（如跨卷）时退化为复制。该副本失败只记日志，不影响消息处理
 
-- DSH attachments 的规范化会把 GIF 及所有动画图重编码为单帧 8-bit sRGB（GIF 不参与直通校验，输出为 webp/jpeg），所以动图入库后是静态单帧。为便于回看，`dsh-onebot` 会把动图的原始字节另存到 `view/originals/<YYYYMMDD>/<同名>.<gif|webp|png>`；只有检测到动画（GIF、webp 的 `ANIM`、APNG 的 `acTL`）时才写，静态图不产生第二份。模型请求始终使用存储层的单帧版本
-
 - reverse WebSocket / HTTP webhook 绑定非回环地址时，分别必须能解析访问令牌 / webhook 签名密钥，否则监听拒绝启动；WebSocket 与 webhook 入站负载上限均为 1 MiB
 
 - 有 session persistence 时，读取 `list()` 返回的 snapshot 的 `header.id` 精确判断存在再恢复会话，否则创建一个新会话；恢复会话错误时不会回退。OneBot API 无法删除 DSH 会话历史，历史需在 DSH 侧管理。
