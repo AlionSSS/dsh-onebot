@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { once } from "node:events"
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "../lib/index.js"
 
@@ -9,9 +13,12 @@ const PNG = Buffer.from(
   "base64"
 )
 
-function harness() {
+async function harness() {
+  const root = await mkdtemp(join(tmpdir(), "dsh-image-store-"))
   const saved = []
+  const objects = new Map()
   return {
+    root,
     saved,
     ctx: {
       attachments: {
@@ -23,13 +30,21 @@ function harness() {
         async validateImage() {},
         async saveImage(input) {
           saved.push(input)
+          const digest = createHash("sha256").update(input.data).digest("hex")
+          const object = join(root, "attachments", "v1", "objects", digest.slice(0, 2), digest)
+          await mkdir(dirname(object), { recursive: true })
+          await writeFile(object, input.data)
+          objects.set(`sha256:${digest}`, object)
           return {
-            attachmentId: `sha256:test-${saved.length}`,
+            attachmentId: `sha256:${digest}`,
             mediaType: input.mediaType,
             width: 1,
             height: 1,
             bytes: input.data.byteLength
           }
+        },
+        imageHostPath(ref) {
+          return objects.get(ref.attachmentId)
         }
       }
     }
@@ -80,34 +95,50 @@ await test("inbound image downloads follow the allowlist instead of the address 
   })
   const base = `http://127.0.0.1:${server.address().port}`
   const image = `${base}/image.png`
+  const roots = []
+  const store = async () => {
+    const opened = await harness()
+    roots.push(opened.root)
+    return opened
+  }
+  t.after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))))
 
   // Empty list keeps the public-address rule, so a loopback URL must be refused.
   {
-    const { ctx, saved } = harness()
+    const { ctx, saved } = await store()
     await assert.rejects(saveIncomingImages(ctx, [image], 3000), /public address/)
     assert.equal(saved.length, 0)
   }
 
   // A listed host is trusted outright, including the fake-IP range strict mode rejects.
   {
-    const { ctx, saved } = harness()
+    const { ctx, saved, root } = await store()
     const [block] = await saveIncomingImages(ctx, [image], 3000, ["127.0.0.1"])
     assert.equal(block.type, "image")
     assert.equal(block.attachment.mediaType, "image/png")
     assert.equal(block.attachment.bytes, PNG.byteLength)
     assert.equal(saved.length, 1)
+
+    // The stored object keeps its content-addressed name, and a hard link next to it opens in a viewer.
+    const viewRoot = join(root, "attachments", "v1", "view")
+    const links = (await readdir(viewRoot, { recursive: true })).filter((name) =>
+      name.endsWith(".png")
+    )
+    assert.equal(links.length, 1)
+    assert.match(links[0], /\d{8}[/\\]\d{6}-[0-9a-f]{8}\.png$/)
+    assert.deepEqual(await readFile(join(viewRoot, links[0])), PNG)
   }
 
   // A host outside the list is still refused, so the list stays a boundary.
   {
-    const { ctx, saved } = harness()
+    const { ctx, saved } = await store()
     await assert.rejects(saveIncomingImages(ctx, [image], 3000, ["gchat.qpic.cn"]), /not allowed/)
     assert.equal(saved.length, 0)
   }
 
   // Redirect targets must satisfy the same list.
   {
-    const { ctx } = harness()
+    const { ctx } = await store()
     await assert.rejects(
       saveIncomingImages(ctx, [`${base}/redirect.png`], 3000, ["127.0.0.1"]),
       /not allowed/

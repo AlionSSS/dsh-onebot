@@ -1,8 +1,10 @@
+import { copyFile, link, mkdir } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { lookup } from 'node:dns/promises'
+import { basename, dirname, join } from 'node:path'
 import { Agent, fetch } from 'undici'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 
 const IMAGE_MEDIA_TYPES = new Set<ImageMediaType>([
   'image/png',
@@ -10,6 +12,12 @@ const IMAGE_MEDIA_TYPES = new Set<ImageMediaType>([
   'image/webp',
   'image/gif'
 ])
+const VIEW_EXTENSIONS: Readonly<Record<ImageMediaType, string>> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+}
 const MAX_REDIRECTS = 5
 const PUBLIC_IMAGE_AGENT = new Agent({
   connect: {
@@ -205,6 +213,42 @@ async function httpImage(
   }
 }
 
+function storeRoot(objectPath: string): string | undefined {
+  let current = dirname(objectPath)
+  if (basename(current) !== 'objects') current = dirname(current)
+  return basename(current) === 'objects' ? dirname(current) : undefined
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * Hard-link one stored object under `view/<day>/<time>-<hash>.<ext>` so the file opens in a
+ * viewer straight from the filesystem. The store keeps its extensionless content-addressed
+ * names; the link shares the same bytes, so this costs a directory entry, not a copy.
+ */
+async function publishViewCopy(ctx: Context, ref: ImageAttachmentRef): Promise<void> {
+  const object = ctx.attachments.imageHostPath(ref)
+  if (object === undefined) return
+  const root = storeRoot(object)
+  if (root === undefined) return
+  const now = new Date()
+  const day = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  const dir = join(root, 'view', day)
+  await mkdir(dir, { recursive: true })
+  const extension = VIEW_EXTENSIONS[ref.mediaType] ?? 'img'
+  const target = join(dir, `${time}-${String(ref.attachmentId).slice(-8)}.${extension}`)
+  try {
+    await link(object, target)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+    // A store on another volume cannot be hard-linked, so fall back to a real copy.
+    await copyFile(object, target)
+  }
+}
+
 export async function saveIncomingImages(
   ctx: Context,
   sources: readonly string[],
@@ -235,10 +279,21 @@ export async function saveIncomingImages(
     inputs.push(input)
   }
   await Promise.all(inputs.map((input) => ctx.attachments.validateImage(input)))
-  return Promise.all(
+  const blocks = await Promise.all(
     inputs.map(async (input) => ({
       type: 'image' as const,
       attachment: await ctx.attachments.saveImage(input)
     }))
   )
+  // A view copy is a convenience; it must never fail the message that carries the image.
+  await Promise.all(
+    blocks.map((block) =>
+      publishViewCopy(ctx, block.attachment).catch((error: unknown) => {
+        ctx.logger?.warn(
+          `onebot: image view copy skipped: ${error instanceof Error ? error.message : String(error)}`
+        )
+      })
+    )
+  )
+  return blocks
 }

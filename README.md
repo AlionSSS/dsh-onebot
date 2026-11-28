@@ -100,6 +100,8 @@ dsh plugin --profile web add dsh-onebot
 
 - 入站图片只接受公网 `http(s)` URL 或带媒体类型的 `data:` URL，限制重定向、总下载时间和字节数后经 DSH attachments 保存 durable ref；不读取 OneBot 机器本地路径，单独 `base64://` 因缺少可信媒体类型而拒绝
 
+- 图片保存后会在 attachments 根目录的 `view/<YYYYMMDD>/` 下建一个硬链接，文件名为 `<HHmmss>-<哈希前8位>.<png|jpg|webp|gif>`，可直接双击查看；同一份字节只占一个对象，硬链接失败（如跨卷）时退化为复制。该副本失败只记日志，不影响消息处理
+
 - reverse WebSocket / HTTP webhook 绑定非回环地址时，分别必须能解析访问令牌 / webhook 签名密钥，否则监听拒绝启动；WebSocket 与 webhook 入站负载上限均为 1 MiB
 
 - 有 session persistence 时，读取 `list()` 返回的 snapshot 的 `header.id` 精确判断存在再恢复会话，否则创建一个新会话；恢复会话错误时不会回退。OneBot API 无法删除 DSH 会话历史，历史需在 DSH 侧管理。
