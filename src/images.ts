@@ -1,4 +1,4 @@
-import { copyFile, link, mkdir } from 'node:fs/promises'
+import { copyFile, link, mkdir, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { lookup } from 'node:dns/promises'
 import { basename, dirname, join } from 'node:path'
@@ -223,29 +223,80 @@ function pad(value: number): string {
   return String(value).padStart(2, '0')
 }
 
+interface ViewTarget {
+  readonly object: string
+  readonly view: string
+  readonly day: string
+  readonly time: string
+}
+
+function viewTargetOf(ctx: Context, ref: ImageAttachmentRef): ViewTarget | undefined {
+  const object = ctx.attachments.imageHostPath(ref)
+  if (object === undefined) return undefined
+  const root = storeRoot(object)
+  if (root === undefined) return undefined
+  const now = new Date()
+  return {
+    object,
+    view: join(root, 'view'),
+    day: `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`,
+    time: `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  }
+}
+
 /**
  * Hard-link one stored object under `view/<day>/<time>-<hash>.<ext>` so the file opens in a
  * viewer straight from the filesystem. The store keeps its extensionless content-addressed
  * names; the link shares the same bytes, so this costs a directory entry, not a copy.
  */
 async function publishViewCopy(ctx: Context, ref: ImageAttachmentRef): Promise<void> {
-  const object = ctx.attachments.imageHostPath(ref)
-  if (object === undefined) return
-  const root = storeRoot(object)
-  if (root === undefined) return
-  const now = new Date()
-  const day = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
-  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  const dir = join(root, 'view', day)
+  const target = viewTargetOf(ctx, ref)
+  if (target === undefined) return
+  const dir = join(target.view, target.day)
   await mkdir(dir, { recursive: true })
   const extension = VIEW_EXTENSIONS[ref.mediaType] ?? 'img'
-  const target = join(dir, `${time}-${String(ref.attachmentId).slice(-8)}.${extension}`)
+  const link_ = join(dir, `${target.time}-${String(ref.attachmentId).slice(-8)}.${extension}`)
   try {
-    await link(object, target)
+    await link(target.object, link_)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
     // A store on another volume cannot be hard-linked, so fall back to a real copy.
-    await copyFile(object, target)
+    await copyFile(target.object, link_)
+  }
+}
+
+/**
+ * Whether the source carries more than one frame. The attachment store normalizes every GIF and
+ * every animated image to a single 8-bit sRGB frame, so those bytes are kept aside for viewing.
+ */
+function carriesAnimation(input: SaveImageAttachment): boolean {
+  if (input.mediaType === 'image/gif') return true
+  const bytes = Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength)
+  if (input.mediaType === 'image/webp') return bytes.includes('ANIM')
+  if (input.mediaType === 'image/png') return bytes.includes('acTL')
+  return false
+}
+
+/**
+ * Keep the submitted bytes of an animated image under `view/originals/<day>/`. Normalization
+ * flattens them, so this is the only copy that still animates when opened.
+ */
+async function publishOriginal(
+  ctx: Context,
+  input: SaveImageAttachment,
+  ref: ImageAttachmentRef
+): Promise<void> {
+  if (!carriesAnimation(input)) return
+  const target = viewTargetOf(ctx, ref)
+  if (target === undefined) return
+  const dir = join(target.view, 'originals', target.day)
+  await mkdir(dir, { recursive: true })
+  const extension = VIEW_EXTENSIONS[input.mediaType] ?? 'img'
+  const file = join(dir, `${target.time}-${String(ref.attachmentId).slice(-8)}.${extension}`)
+  try {
+    await writeFile(file, input.data, { flag: 'wx' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
 }
 
@@ -285,14 +336,19 @@ export async function saveIncomingImages(
       attachment: await ctx.attachments.saveImage(input)
     }))
   )
-  // A view copy is a convenience; it must never fail the message that carries the image.
+  // View copies and kept originals are a convenience; they must never fail the message itself.
+  const quiet = (promise: Promise<void>): Promise<void> =>
+    promise.catch((error: unknown) => {
+      ctx.logger?.warn(
+        `onebot: image view copy skipped: ${error instanceof Error ? error.message : String(error)}`
+      )
+    })
   await Promise.all(
-    blocks.map((block) =>
-      publishViewCopy(ctx, block.attachment).catch((error: unknown) => {
-        ctx.logger?.warn(
-          `onebot: image view copy skipped: ${error instanceof Error ? error.message : String(error)}`
-        )
-      })
+    blocks.map((block, index) =>
+      Promise.all([
+        quiet(publishViewCopy(ctx, block.attachment)),
+        quiet(publishOriginal(ctx, inputs[index], block.attachment))
+      ])
     )
   )
   return blocks
