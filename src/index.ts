@@ -28,7 +28,7 @@ export type {
   OneBotTurn
 } from "./types"
 export { registerOneBotConfigGateway } from "./gateway"
-export { imageHostAllowed, saveIncomingImages } from "./images"
+export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./images"
 export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {
   accessAllowed,

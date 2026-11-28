@@ -41,7 +41,7 @@ dsh plugin --profile web add dsh-onebot
 | `quoteReplies`      | `true`                  | 群聊回复是否引用入站消息；私聊始终不引用 |
 | `groupMentionOnly`  | `true`                  | 群聊仅在 @、引用机器人或命中关键词时响应 |
 | `groupContextEnabled` | `true`                | 未被叫到的群聊消息是否作为前文带入下一次群聊回复 |
-| `imageHosts`        | `[]`                    | 允许下载入站图片的域名（含子域）；非空时只信任这些域名并跳过内网地址校验 |
+| `imageHosts`        | `[]`                    | 可选的图片域名兜底名单；通常留空，代理 fake-IP 会自动放行 |
 | `groupKeywords`     | `[]`                    | 群聊唤醒关键词，命中任意一个即响应   |
 | `userAccessMode`    | `disabled`              | `disabled`、`allowlist`、`blocklist` |
 | `userIds`           | `[]`                    | 用户 ID 列表                         |
@@ -54,7 +54,7 @@ dsh plugin --profile web add dsh-onebot
 
 `modelProvider` 与 `model` 必须同时填写才会覆盖 DSH 的默认模型；只填一个时按未填写处理，机器人继续继承默认值。该覆盖只作用于本机器人，不做会话级区分；选中的模型不可用时直接失败，不回退到其他模型。
 
-入站图片默认只允许公网地址，用于阻断 SSRF。若本机 DNS 被代理（如 Clash/mihomo）接管并返回 fake-IP（`198.18.0.0/15`），地址校验会拒绝 QQ 图片域名；此时在 `imageHosts` 中显式列出可信域名，下载改为只信任该名单并跳过地址校验，重定向目标同样必须命中名单。留空则保持原有严格校验。
+入站图片默认只允许公网地址与代理 fake-IP（`198.18.0.0/15`），用于阻断 SSRF；后者是 Clash/mihomo 等代理的 fake-IP DNS 返回值，拨号只会连到代理本身，由代理按自身规则转发，因此 QQ 等图片域名开箱即用，不需要任何配置。回环、内网、链路本地等真实私有地址仍然拒绝。只有少数环境（如代理使用其他 fake-IP 段）仍被拒绝时，才把该域名填进 `imageHosts`，此时下载只信任名单并跳过地址校验，重定向目标同样必须命中名单。
 
 设置通过 DSH Loader 的 volatile 配置实时生效，保存后重连传输，不重建已有 Agent 会话；设置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`。
 

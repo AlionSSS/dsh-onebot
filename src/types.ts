@@ -89,9 +89,9 @@ export interface OneBotConfig {
   /** Carry unaddressed group messages into the next group turn as earlier context. */
   groupContextEnabled: boolean
   /**
-   * Hostnames allowed to serve inbound images, exact or subdomain. Empty keeps the
-   * public-address rule; a non-empty list is trusted outright, which also covers proxies that
-   * answer DNS with fake-IP addresses.
+   * Optional escape hatch for inbound images. Leave empty normally: proxy fake-IP answers already
+   * pass. Only when a host is still rejected, list it here (exact or subdomain) to trust it
+   * outright and skip the address check.
    */
   imageHosts: readonly string[]
   /** Literal keywords that wake a group chat when groupMentionOnly is true. */

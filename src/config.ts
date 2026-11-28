@@ -69,7 +69,7 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .array(z.string())
       .default([])
       .description(
-        "允许下载图片的域名白名单（含子域）；留空保持公网地址校验，非空时只接受这些主机并跳过内网地址检查，适配代理 fake-IP DNS"
+        "通常留空即可：代理 fake-IP 已自动放行。仅当某些域名仍被拒绝时，才在此列出域名（含子域），非空时只接受这些主机并跳过地址检查"
       ),
     groupKeywords: z
       .array(z.string())

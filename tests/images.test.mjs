@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { test } from "node:test"
-import { imageHostAllowed, saveIncomingImages } from "../lib/index.js"
+import { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "../lib/index.js"
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
@@ -35,6 +35,21 @@ function harness() {
     }
   }
 }
+
+await test("proxy fake-IP answers are dialled while real private addresses are not", () => {
+  assert.equal(imageAddressAllowed("8.8.8.8"), true)
+  assert.equal(imageAddressAllowed("198.18.1.72"), true)
+  assert.equal(imageAddressAllowed("198.19.255.255"), true)
+  assert.equal(imageAddressAllowed("198.20.0.1"), true)
+  assert.equal(imageAddressAllowed("192.168.1.5"), false)
+  assert.equal(imageAddressAllowed("10.0.0.7"), false)
+  assert.equal(imageAddressAllowed("127.0.0.1"), false)
+  assert.equal(imageAddressAllowed("169.254.1.1"), false)
+  assert.equal(imageAddressAllowed("::1"), false)
+  assert.equal(imageAddressAllowed("fd00::1"), false)
+  assert.equal(imageAddressAllowed("::ffff:198.18.1.72"), true)
+  assert.equal(imageAddressAllowed("::ffff:192.168.1.5"), false)
+})
 
 await test("the allowlist matches exact hosts, subdomains and only those", () => {
   assert.equal(imageHostAllowed("gchat.qpic.cn", []), true)

@@ -16,7 +16,7 @@ const PUBLIC_IMAGE_AGENT = new Agent({
     async lookup(hostname, options, callback) {
       try {
         const addresses = await lookup(hostname, { all: true, verbatim: true })
-        const publicAddresses = addresses.filter(({ address }) => isPublicAddress(address))
+        const publicAddresses = addresses.filter(({ address }) => imageAddressAllowed(address))
         if (publicAddresses.length !== addresses.length || publicAddresses.length === 0) {
           callback(new Error('onebot: image URL resolves to a non-public address'), [])
           return
@@ -30,13 +30,18 @@ const PUBLIC_IMAGE_AGENT = new Agent({
   }
 })
 
+function ipv4Value(address: string): number {
+  return address.split('.').reduce((result, octet) => result * 256 + Number(octet), 0)
+}
+
+function inIpv4Range(value: number, base: number, bits: number): boolean {
+  const size = 2 ** (32 - bits)
+  return value >= base && value < base + size
+}
+
 function isPublicAddress(address: string): boolean {
   if (isIP(address) === 4) {
-    const value = address.split('.').reduce((result, octet) => result * 256 + Number(octet), 0)
-    const inRange = (base: number, bits: number): boolean => {
-      const size = 2 ** (32 - bits)
-      return value >= base && value < base + size
-    }
+    const value = ipv4Value(address)
     return ![
       [0x00000000, 8],
       [0x0a000000, 8],
@@ -52,7 +57,7 @@ function isPublicAddress(address: string): boolean {
       [0xc6336400, 24],
       [0xcb007100, 24],
       [0xe0000000, 4]
-    ].some(([base, bits]) => inRange(base, bits))
+    ].some(([base, bits]) => inIpv4Range(value, base, bits))
   }
   const normalized = address.toLowerCase()
   if (normalized === '::' || normalized === '::1') return false
@@ -69,8 +74,23 @@ function isPublicAddress(address: string): boolean {
 }
 
 /**
- * Whether a host may serve an inbound image. An empty list keeps the public-address rule; a
- * non-empty list is an explicit trust decision that also covers proxy fake-IP answers.
+ * RFC 2544 benchmark range. Proxy fake-IP DNS answers land here; dialling one only ever opens a
+ * connection to the proxy, which maps it back to the hostname and applies its own routing rules.
+ */
+function isProxyFakeAddress(address: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)
+  const ipv4 = isIP(address) === 4 ? address : mapped?.[1]
+  return ipv4 !== undefined && inIpv4Range(ipv4Value(ipv4), 0xc6120000, 15)
+}
+
+/** Whether a resolved address may be dialled: publicly routable, or a proxy fake-IP answer. */
+export function imageAddressAllowed(address: string): boolean {
+  return isPublicAddress(address) || isProxyFakeAddress(address)
+}
+
+/**
+ * Whether a host may serve an inbound image. An empty list keeps the address rule above; a
+ * non-empty list is an explicit trust decision for setups it still rejects.
  */
 export function imageHostAllowed(
   hostname: string,
@@ -95,8 +115,9 @@ async function publicImageUrl(
   if (url.username !== '' || url.password !== '')
     throw new Error('onebot: image URL must not contain credentials')
   if (allowedHosts !== undefined && allowedHosts.length > 0) {
-    // The allowlist is the trust boundary here: proxies answer with fake-IP addresses, so the
-    // address rule cannot tell a CDN from an internal host. A listed host is trusted outright.
+    // Escape hatch for unusual DNS setups: a listed host is trusted outright, whatever address it
+    // resolves to. The normal path needs no configuration because proxy fake-IP answers pass the
+    // address rule.
     if (!imageHostAllowed(url.hostname, allowedHosts))
       throw new Error(`onebot: image host ${url.hostname} is not allowed`)
     return url
