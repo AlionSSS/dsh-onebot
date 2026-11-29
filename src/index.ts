@@ -48,6 +48,7 @@ export {
   type DroppedSession,
   type SessionControlAction
 } from "./session-control"
+export { messageEventSeq, type LoggedSessionEvent } from "./volatile-context"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())
