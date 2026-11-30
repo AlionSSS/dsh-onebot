@@ -3,6 +3,9 @@ import { CONNECTION_FIELDS } from './connection-fields'
 /** How one configuration value is edited and rendered. */
 export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum'
 
+/** Connection modes the transport implements. */
+export type TransportMode = 'forward-ws' | 'reverse-ws' | 'http'
+
 export type GroupId = 'connection' | 'reply' | 'access' | 'advanced'
 
 /** One editable configuration field. */
@@ -17,6 +20,8 @@ export interface FieldSpec {
   readonly required?: boolean
   /** Accepted ids for {@link FieldKind} `enum`; each id also names its label key. */
   readonly options?: readonly string[]
+  /** Modes this field matters for; absent means every mode. */
+  readonly modes?: readonly TransportMode[]
 }
 
 /** One collapsible group of fields. */
@@ -49,12 +54,12 @@ export const groups: readonly GroupSpec[] = [
     id: 'connection',
     fields: [
       { key: 'transport', kind: 'enum', options: transportOptions },
-      { key: 'url', kind: 'text', required: true },
-      { key: 'listenHost', kind: 'text', required: true },
-      { key: 'listenPort', kind: 'number', min: 1, max: 65535 },
-      { key: 'listenPath', kind: 'text', required: true },
-      { key: 'accessTokenRef', kind: 'text' },
-      { key: 'webhookSecretRef', kind: 'text' },
+      { key: 'url', kind: 'text', required: true, modes: ['forward-ws', 'http'] },
+      { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
+      { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws', 'http'] },
+      { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
+      { key: 'accessTokenRef', kind: 'text', modes: ['forward-ws', 'reverse-ws'] },
+      { key: 'webhookSecretRef', kind: 'text', modes: ['http'] },
       { key: 'heartbeatTimeout', kind: 'number', min: 0 }
     ]
   },
@@ -84,7 +89,7 @@ export const groups: readonly GroupSpec[] = [
   {
     id: 'advanced',
     fields: [
-      { key: 'reconnectInterval', kind: 'number', min: 0 },
+      { key: 'reconnectInterval', kind: 'number', min: 0, modes: ['forward-ws'] },
       { key: 'requestTimeout', kind: 'number', min: 1 },
       { key: 'imageHosts', kind: 'lines' }
     ]
@@ -103,6 +108,11 @@ export function fieldOf(key: string): FieldSpec | undefined {
 /** True when saving this field rebuilds the transport. */
 export function isConnectionField(key: string): boolean {
   return (CONNECTION_FIELDS as readonly string[]).includes(key)
+}
+
+/** True when the field carries meaning in the given connection mode. */
+export function appliesToMode(field: FieldSpec, mode: TransportMode): boolean {
+  return field.modes === undefined || field.modes.includes(mode)
 }
 
 /** Text a field shows for one configuration value. */

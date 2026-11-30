@@ -1,12 +1,24 @@
 import { React, ui } from './runtime'
 import { FieldRow } from './fields'
 import { StatusStrip, type StatusState } from './status'
-import { changed, fieldOf, formatValue, groups, isConnectionField, parseValue } from '../field-schema'
+import {
+  appliesToMode,
+  changed,
+  fieldOf,
+  formatValue,
+  groups,
+  isConnectionField,
+  parseValue,
+  type TransportMode
+} from '../field-schema'
 import { styles } from './styles'
 import type { SettingsController } from './controller'
 
 /** How often the strip re-reads the host while the page is visible. */
 const POLL_MS = 3000
+
+/** A write that has not settled by now is reported instead of spinning forever. */
+const SAVE_TIMEOUT_MS = 15000
 
 type Draft = Record<string, string | boolean>
 
@@ -67,9 +79,19 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
 
   const values: Readonly<Record<string, any>> = view.values ?? {}
   const editable = view.status === 'ready' && view.writable
+  // The transport-mode menu decides which connection fields are worth showing:
+  // forward mode never reads the listen triple, server modes never read the peer URL.
+  const mode = ((Object.hasOwn(draft, 'transport') ? draft.transport : values.transport) ??
+    'forward-ws') as TransportMode
+  const visibleGroups = groups.map((group) => ({
+    ...group,
+    fields: group.fields.filter((field) => appliesToMode(field, mode))
+  }))
+  const visibleKeys = new Set(visibleGroups.flatMap((group) => group.fields.map((field) => field.key)))
   const invalid = new Map<string, string>()
   const dirty: string[] = []
   for (const key of Object.keys(draft)) {
+    if (!visibleKeys.has(key)) continue
     const spec = fieldOf(key)
     if (spec === undefined) continue
     if (parseValue(spec, draft[key]) === undefined) {
@@ -105,15 +127,24 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     setSaving(true)
     setNotice(undefined)
     try {
-      const accepted = await settings.save(ops, view.revision)
+      // A write that never settles would leave the bar on "saving" forever.
+      const accepted = await Promise.race([
+        settings.save(ops, view.revision),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('onebot: write timed out')), SAVE_TIMEOUT_MS)
+        })
+      ])
       if (accepted) {
         setDraft({})
         setNotice({ tone: 'ok', text: t('saved') })
       } else {
-        setNotice({ tone: 'error', text: t('saveFailed') })
+        console.warn('onebot: the host refused the configuration write', ops.map((op) => op.path.join('.')))
+        setNotice({ tone: 'error', text: t('saveRefused') })
       }
-    } catch {
-      setNotice({ tone: 'error', text: t('saveFailed') })
+    } catch (error) {
+      const timedOut = error instanceof Error && error.message === 'onebot: write timed out'
+      console.warn('onebot: configuration write failed', error)
+      setNotice({ tone: 'error', text: timedOut ? t('saveTimeout') : t('saveFailed') })
     } finally {
       setSaving(false)
       setConfirming(false)
@@ -136,7 +167,9 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
   }
 
   const dirtyIn = (id: string) =>
-    groups.find((group) => group.id === id)?.fields.filter((field) => dirty.includes(field.key)).length ?? 0
+    visibleGroups
+      .find((group) => group.id === id)
+      ?.fields.filter((field) => dirty.includes(field.key)).length ?? 0
 
   return (
     <div style={styles.page}>
@@ -162,7 +195,7 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
       ) : null}
 
       {view.status === 'ready'
-        ? groups.map((group) => {
+        ? visibleGroups.map((group) => {
             const open = expanded[group.id] === true
             const pending = dirtyIn(group.id)
             return (
@@ -190,6 +223,9 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                 </button>
                 {open ? (
                   <div style={styles.groupBody}>
+                    {group.id === 'connection' ? (
+                      <p style={{ ...styles.hint(false), paddingTop: 8 }}>{t('modeNote')}</p>
+                    ) : null}
                     {group.fields.map((spec, index) => (
                       <FieldRow
                         key={spec.key}
@@ -239,18 +275,20 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                 : styles.saveBarText
             }
           >
-            {notice === undefined
-              ? dirty.length > 0
-                ? t('unsaved', { count: dirty.length })
-                : ''
-              : notice.text}
+            {notice !== undefined
+              ? notice.text
+              : confirming
+                ? t('confirmingHint')
+                : dirty.length > 0
+                  ? t('unsaved', { count: dirty.length })
+                  : t('noChanges')}
           </p>
           <ui.Button variant="outline" disabled={dirty.length === 0 || saving} onClick={discard}>
             {t('discard')}
           </ui.Button>
           <ui.Button
             variant="primary"
-            disabled={!editable || invalid.size > 0 || dirty.length === 0 || saving}
+            disabled={!editable || invalid.size > 0 || dirty.length === 0 || saving || confirming}
             onClick={save}
           >
             {saving ? t('saving') : t('save')}

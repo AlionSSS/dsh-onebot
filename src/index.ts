@@ -35,6 +35,7 @@ export type {
 } from "./types"
 export { connectionShape, reconnects } from "./connection-fields"
 export {
+  appliesToMode,
   changed,
   fieldOf,
   formatValue,
@@ -45,7 +46,8 @@ export {
   type FieldKind,
   type FieldSpec,
   type GroupId,
-  type GroupSpec
+  type GroupSpec,
+  type TransportMode
 } from "./field-schema"
 export { registerOneBotStatusGateway } from "./gateway"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./images"

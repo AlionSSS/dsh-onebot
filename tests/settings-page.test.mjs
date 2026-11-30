@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   CONNECTION_FIELDS,
   Config,
+  appliesToMode,
   changed,
   connectionShape,
   fieldOf,
@@ -62,6 +63,40 @@ await test("only connection fields rebuild the transport", () => {
   assert.equal(reconnects(previous, connectionShape(config({ heartbeatTimeout: 0 }))), true)
   assert.equal(isConnectionField("model"), false)
   assert.equal(isConnectionField("listenPort"), true)
+})
+
+await test("connection fields follow the selected mode", () => {
+  const shown = (mode) =>
+    groups
+      .find((group) => group.id === "connection")
+      .fields.filter((field) => appliesToMode(field, mode))
+      .map((field) => field.key)
+  assert.deepEqual(shown("forward-ws"), [
+    "transport",
+    "url",
+    "accessTokenRef",
+    "heartbeatTimeout"
+  ])
+  assert.deepEqual(shown("reverse-ws"), [
+    "transport",
+    "listenHost",
+    "listenPort",
+    "listenPath",
+    "accessTokenRef",
+    "heartbeatTimeout"
+  ])
+  assert.deepEqual(shown("http"), [
+    "transport",
+    "url",
+    "listenHost",
+    "listenPort",
+    "listenPath",
+    "webhookSecretRef",
+    "heartbeatTimeout"
+  ])
+  const advanced = groups.find((group) => group.id === "advanced").fields
+  assert.equal(appliesToMode(advanced.find((field) => field.key === "reconnectInterval"), "http"), false)
+  assert.equal(appliesToMode(advanced.find((field) => field.key === "requestTimeout"), "http"), true)
 })
 
 await test("text may be blank unless the field is required", () => {
