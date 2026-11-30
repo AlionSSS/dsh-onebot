@@ -1,5 +1,6 @@
 import { React, ui } from './runtime'
 import { FieldRow } from './fields'
+import { SessionAdmin } from './sessions'
 import { StatusStrip, type StatusState } from './status'
 import {
   appliesToMode,
@@ -27,7 +28,7 @@ type Draft = Record<string, string | boolean>
 
 type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
 
-/** The OneBot settings section: live status on top, four editable groups below. */
+/** The OneBot settings section: live status on top, five editable groups below. */
 export function OneBotSettingsPage(props: { t: any; settings: SettingsController }) {
   const { t, settings } = props
   const view = React.useSyncExternalStore(
@@ -295,6 +296,8 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
             )
           })
         : null}
+
+      {view.status === 'ready' ? <SessionAdmin t={t} settings={settings} /> : null}
 
       {view.status === 'ready' ? (
         <div ref={dockRef} style={styles.saveDock}>

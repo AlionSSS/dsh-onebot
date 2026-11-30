@@ -1,6 +1,12 @@
 /** The browser half's adapter over the host configuration form and status route. */
 
 import type { ModelCatalog } from '../model-catalog'
+import type {
+  OneBotSessionAdminAction,
+  OneBotSessionActionResult,
+  OneBotSessionHistory,
+  OneBotSessionList
+} from '../session-admin'
 
 /** What the page renders from one configuration snapshot. */
 export interface SettingsView {
@@ -33,6 +39,11 @@ export type ModelCatalogResult =
   | { readonly ok: true; readonly value: ModelCatalog }
   | { readonly ok: false; readonly message: string }
 
+/** Outcome of one administrator request. */
+export type Outcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly message: string }
+
 /** What the slot entry's injection face hands the page. */
 export interface SettingsController {
   readonly getSnapshot: () => SettingsView
@@ -45,6 +56,15 @@ export interface SettingsController {
   readonly status: () => Promise<StatusResult>
   /** Model routes the bot can be pinned to, read from the host registry. */
   readonly models: () => Promise<ModelCatalogResult>
+  /** Stored OneBot conversations, newest first. */
+  readonly sessions: () => Promise<Outcome<OneBotSessionList>>
+  /** One page of one conversation, ending before `before` when given. */
+  readonly history: (id: string, before?: number) => Promise<Outcome<OneBotSessionHistory>>
+  /** Apply reset, new or delete to one conversation. */
+  readonly sessionAction: (
+    id: string,
+    action: OneBotSessionAdminAction
+  ) => Promise<Outcome<OneBotSessionActionResult>>
 }
 
 /** Narrow one host configuration section onto the page's own view. */
@@ -58,16 +78,13 @@ function project(snapshot: any): SettingsView {
 }
 
 /** Read one POST-only host route and unwrap its envelope. */
-function reader<T>(
-  endpoint: string,
-  method: string
-): () => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {
-  return async () => {
+function poster<T>(endpoint: string, method: string): (body?: unknown) => Promise<Outcome<T>> {
+  return async (payload = {}) => {
     try {
       const response = await fetch(`${endpoint}/${method}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: '{}'
+        body: JSON.stringify(payload)
       })
       const body = (await response.json()) as {
         ok?: boolean
@@ -96,6 +113,11 @@ export function createSettingsController(configForms: any, endpoint: string): Se
     view = project(form.getSnapshot())
     for (const listener of listeners) listener()
   })
+  const status = poster<StatusView>(endpoint, 'status')
+  const models = poster<ModelCatalog>(endpoint, 'models')
+  const sessions = poster<OneBotSessionList>(endpoint, 'sessions')
+  const history = poster<OneBotSessionHistory>(endpoint, 'history')
+  const action = poster<OneBotSessionActionResult>(endpoint, 'session-action')
   return {
     getSnapshot: () => view,
     subscribe: (listener: () => void) => {
@@ -105,7 +127,10 @@ export function createSettingsController(configForms: any, endpoint: string): Se
       }
     },
     save: (ops, revision) => form.mutate(ops, revision),
-    status: reader<StatusView>(endpoint, 'status'),
-    models: reader<ModelCatalog>(endpoint, 'models')
+    status: () => status(),
+    models: () => models(),
+    sessions: () => sessions(),
+    history: (id, before) => history(before === undefined ? { id } : { id, before }),
+    sessionAction: (id, actionKind) => action({ id, action: actionKind })
   }
 }

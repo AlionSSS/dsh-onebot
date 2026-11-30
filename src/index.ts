@@ -86,6 +86,21 @@ export {
   type SessionControlAction
 } from "./session-control"
 export { messageEventSeq, type LoggedSessionEvent } from "./volatile-context"
+export {
+  groupContextKeyOf,
+  pageTranscript,
+  parseOneBotSessionId,
+  transcriptOf,
+  type OneBotSessionAdminAction,
+  type OneBotSessionActionResult,
+  type OneBotSessionHistory,
+  type OneBotSessionKind,
+  type OneBotSessionList,
+  type OneBotSessionSummary,
+  type OneBotSessionTarget,
+  type OneBotTranscriptItem,
+  type StoredSessionEvent
+} from "./session-admin"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())
@@ -101,7 +116,10 @@ export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   )
   registerOneBotStatusGateway(ctx, {
     status: () => client.status(),
-    models: createModelCatalogReader(ctx)
+    models: createModelCatalogReader(ctx),
+    sessions: () => client.listSessions(),
+    history: (id, before, limit) => client.sessionHistory(id, before, limit),
+    action: (id, action) => client.sessionAction(id, action)
   })
   ctx.effect(() => {
     client.start()

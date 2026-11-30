@@ -1,0 +1,648 @@
+import { React, ui } from './runtime'
+import { styles } from './styles'
+import type { SettingsController } from './controller'
+import type {
+  OneBotSessionAdminAction,
+  OneBotSessionSummary,
+  OneBotTranscriptItem
+} from '../session-admin'
+
+const border = '1px solid var(--dsw-alias-border-l2)'
+
+type ListState =
+  | { readonly phase: 'loading' }
+  | { readonly phase: 'ready'; readonly sessions: readonly OneBotSessionSummary[] }
+  | { readonly phase: 'failed'; readonly message: string }
+
+type HistoryState =
+  | { readonly phase: 'loading' }
+  | { readonly phase: 'failed'; readonly message: string }
+  | {
+      readonly phase: 'ready'
+      readonly items: readonly OneBotTranscriptItem[]
+      readonly total: number
+      readonly hasMore: boolean
+      readonly nextBefore?: number
+      readonly loadingEarlier?: boolean
+      readonly error?: string | undefined
+    }
+
+type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
+
+const local = {
+  toolbar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '10px 14px',
+    borderTop: border
+  } as const,
+  toolbarText: {
+    flex: 1,
+    margin: 0,
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-tertiary)'
+  } as const,
+  row: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    padding: '12px 14px',
+    borderTop: border,
+    fontSize: 12,
+    color: 'var(--dsw-alias-label-primary)'
+  } as const,
+  main: {
+    flex: '1 1 280px',
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 5
+  } as const,
+  titleLine: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0
+  } as const,
+  target: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontWeight: 600
+  } as const,
+  robot: {
+    fontSize: 11,
+    color: 'var(--dsw-alias-label-tertiary)'
+  } as const,
+  metaLine: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '2px 12px',
+    fontSize: 11,
+    color: 'var(--dsw-alias-label-secondary)'
+  } as const,
+  badge: (live: boolean) =>
+    ({
+      fontSize: 11,
+      lineHeight: '17px',
+      padding: '1px 8px',
+      borderRadius: 999,
+      background: 'var(--dsw-alias-bg-module-platform)',
+      color: live
+        ? 'var(--dsw-alias-state-success-label)'
+        : 'var(--dsw-alias-label-tertiary)'
+    }) as const,
+  actions: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+    marginLeft: 'auto'
+  } as const,
+  confirm: {
+    padding: '12px 14px',
+    borderTop: border,
+    background: 'var(--dsw-alias-bg-layer-2)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8
+  } as const,
+  confirmTitle: {
+    margin: 0,
+    fontSize: 13,
+    fontWeight: 600,
+    color: 'var(--dsw-alias-state-warn-label)'
+  } as const,
+  confirmBody: {
+    margin: 0,
+    fontSize: 12,
+    lineHeight: 1.6,
+    color: 'var(--dsw-alias-label-secondary)'
+  } as const,
+  confirmActions: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: 8
+  } as const,
+  overlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 100,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    background: 'rgba(0, 0, 0, 0.45)'
+  } as const,
+  dialog: {
+    display: 'flex',
+    flexDirection: 'column',
+    width: 'min(760px, 100%)',
+    maxHeight: '85vh',
+    border,
+    borderRadius: 12,
+    background: 'var(--dsw-alias-bg-layer-1)',
+    boxShadow: '0 16px 48px rgba(0, 0, 0, 0.28)',
+    overflow: 'hidden'
+  } as const,
+  dialogHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 12,
+    padding: '14px 16px',
+    borderBottom: border
+  } as const,
+  dialogHeadText: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 3
+  } as const,
+  dialogTitle: {
+    margin: 0,
+    fontSize: 14,
+    fontWeight: 600,
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-primary)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap'
+  } as const,
+  dialogCount: {
+    margin: 0,
+    fontSize: 11,
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-tertiary)'
+  } as const,
+  dialogBody: {
+    flex: 1,
+    minHeight: 160,
+    maxHeight: '70vh',
+    overflowY: 'auto',
+    padding: '14px 16px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10
+  } as const,
+  transcript: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14
+  } as const,
+  loadMore: {
+    display: 'flex',
+    justifyContent: 'center',
+    paddingBottom: 2
+  } as const,
+  messageRow: (user: boolean) =>
+    ({
+      display: 'flex',
+      alignItems: 'flex-start',
+      gap: 8,
+      flexDirection: user ? 'row-reverse' : 'row'
+    }) as const,
+  avatar: (user: boolean) =>
+    ({
+      flex: 'none',
+      width: 24,
+      height: 24,
+      borderRadius: 999,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: 10,
+      fontWeight: 600,
+      lineHeight: 1,
+      background: user
+        ? 'var(--dsw-alias-label-primary)'
+        : 'var(--dsw-alias-bg-module-platform)',
+      color: user ? 'var(--dsw-alias-bg-base)' : 'var(--dsw-alias-label-secondary)',
+      border: user ? 'none' : border
+    }) as const,
+  bubbleWrap: (user: boolean) =>
+    ({
+      minWidth: 0,
+      maxWidth: '82%',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 3,
+      alignItems: user ? 'flex-end' : 'flex-start'
+    }) as const,
+  messageMeta: (user: boolean) =>
+    ({
+      display: 'flex',
+      flexDirection: user ? 'row-reverse' : 'row',
+      gap: 8,
+      fontSize: 11,
+      color: user ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-label-tertiary)'
+    }) as const,
+  bubble: (user: boolean) =>
+    ({
+      width: 'fit-content',
+      maxWidth: '100%',
+      padding: '8px 12px',
+      borderRadius: user ? '10px 10px 2px 10px' : '10px 10px 10px 2px',
+      background: user
+        ? 'var(--dsw-alias-bg-module-platform)'
+        : 'var(--dsw-alias-bg-layer-2)',
+      border: user ? 'none' : border,
+      fontSize: 12,
+      lineHeight: 1.65,
+      color: 'var(--dsw-alias-label-primary)',
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
+      textAlign: 'left'
+    }) as const,
+  empty: {
+    margin: 0,
+    fontSize: 12,
+    color: 'var(--dsw-alias-label-tertiary)'
+  } as const
+}
+
+function formatTime(value: number): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatBytes(value: number | undefined): string {
+  if (value === undefined) return '—'
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / 1024 / 1024).toFixed(1)} MB`
+}
+
+function targetLabel(session: OneBotSessionSummary, t: any): string {
+  if (session.kind === 'group') return t('sessionGroupLabel', { id: session.groupId ?? '' })
+  if (session.kind === 'temporary')
+    return t('sessionTempLabel', { id: session.userId ?? '', group: session.tempGroupId ?? '' })
+  return t('sessionPrivateLabel', { id: session.userId ?? '' })
+}
+
+/** The live session table and its transcript dialog, below the configuration groups. */
+export function SessionAdmin(props: { t: any; settings: SettingsController }) {
+  const { t, settings } = props
+  const [open, setOpen] = React.useState(false)
+  const [list, setList] = React.useState({ phase: 'loading' } as ListState)
+  const [viewing, setViewing] = React.useState(undefined as string | undefined)
+  const [history, setHistory] = React.useState(undefined as HistoryState | undefined)
+  const [confirm, setConfirm] = React.useState(
+    undefined as { readonly id: string; readonly action: OneBotSessionAdminAction } | undefined
+  )
+  const [busy, setBusy] = React.useState(false)
+  const [notice, setNotice] = React.useState(undefined as Notice)
+  const historyToken = React.useRef(0)
+  const bodyRef = React.useRef(null)
+  // Only a fresh dialog load jumps to the newest message; "load earlier" keeps
+  // the reader where they are.
+  const scrollToBottom = React.useRef(false)
+
+  const refresh = async () => {
+    setList({ phase: 'loading' })
+    const result = await settings.sessions()
+    setList(
+      result.ok
+        ? { phase: 'ready', sessions: result.value.sessions }
+        : { phase: 'failed', message: result.message }
+    )
+  }
+
+  React.useEffect(() => {
+    if (open) void refresh()
+    // The first open is the fetch trigger; later refreshes are explicit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, settings])
+
+  // Escape closes the transcript dialog, matching the backdrop click.
+  React.useEffect(() => {
+    if (viewing === undefined) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        historyToken.current += 1
+        setViewing(undefined)
+        setHistory(undefined)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [viewing])
+
+  const closeDetail = () => {
+    scrollToBottom.current = false
+    historyToken.current += 1
+    setViewing(undefined)
+    setHistory(undefined)
+  }
+
+  // A freshly opened dialog starts at its newest message, not at the top.
+  React.useLayoutEffect(() => {
+    if (history === undefined || history.phase !== 'ready' || !scrollToBottom.current) return
+    scrollToBottom.current = false
+    const node = bodyRef.current
+    if (node !== null) node.scrollTop = node.scrollHeight
+  }, [history])
+
+  const loadHistory = async (id: string) => {
+    const token = historyToken.current + 1
+    historyToken.current = token
+    scrollToBottom.current = true
+    setViewing(id)
+    setHistory({ phase: 'loading' })
+    const result = await settings.history(id)
+    if (historyToken.current !== token) return
+    setHistory(
+      result.ok
+        ? {
+            phase: 'ready',
+            items: result.value.items,
+            total: result.value.total,
+            hasMore: result.value.hasMore,
+            ...(result.value.nextBefore === undefined ? {} : { nextBefore: result.value.nextBefore })
+          }
+        : { phase: 'failed', message: result.message }
+    )
+  }
+
+  const loadEarlier = async () => {
+    if (viewing === undefined || history === undefined || history.phase !== 'ready') return
+    if (history.nextBefore === undefined || history.loadingEarlier === true) return
+    const token = historyToken.current
+    const current = history
+    setHistory({ ...current, loadingEarlier: true, error: undefined })
+    const result = await settings.history(viewing, current.nextBefore)
+    if (historyToken.current !== token) return
+    if (!result.ok) {
+      setHistory({ ...current, loadingEarlier: false, error: result.message })
+      return
+    }
+    setHistory({
+      phase: 'ready',
+      items: [...result.value.items, ...current.items],
+      total: current.total,
+      hasMore: result.value.hasMore,
+      loadingEarlier: false,
+      ...(result.value.nextBefore === undefined ? {} : { nextBefore: result.value.nextBefore })
+    })
+  }
+
+  const apply = async () => {
+    if (confirm === undefined || busy) return
+    const pending = confirm
+    setBusy(true)
+    setNotice(undefined)
+    const result = await settings.sessionAction(pending.id, pending.action)
+    setBusy(false)
+    if (!result.ok) {
+      setNotice({ tone: 'error', text: result.message })
+      return
+    }
+    setConfirm(undefined)
+    setNotice({ tone: 'ok', text: t(`${pending.action}Done`) })
+    await refresh()
+    if (viewing === pending.id) {
+      if (pending.action === 'reset') await loadHistory(pending.id)
+      else closeDetail()
+    }
+  }
+
+  const sessions: readonly OneBotSessionSummary[] =
+    list.phase === 'ready' ? list.sessions : []
+  const viewingSession: OneBotSessionSummary | undefined =
+    viewing === undefined
+      ? undefined
+      : sessions.find((session: OneBotSessionSummary) => session.id === viewing)
+  const viewingTitle =
+    viewingSession === undefined ? (viewing ?? '') : targetLabel(viewingSession, t)
+  const pendingSession =
+    confirm === undefined
+      ? undefined
+      : sessions.find((session: OneBotSessionSummary) => session.id === confirm.id)
+  const pendingTarget =
+    pendingSession === undefined ? (confirm?.id ?? '') : targetLabel(pendingSession, t)
+  const confirmPrefix =
+    confirm?.action === 'reset'
+      ? 'sessionConfirmReset'
+      : confirm?.action === 'new'
+        ? 'sessionConfirmNew'
+        : 'sessionConfirmDelete'
+
+  return (
+    <>
+      <section style={styles.card}>
+        <button
+          type="button"
+          style={styles.groupHeader}
+          aria-expanded={open}
+          onClick={() => {
+            setNotice(undefined)
+            setOpen(!open)
+          }}
+        >
+          <span style={styles.groupTitle}>{t('sessionAdmin')}</span>
+          {list.phase === 'ready' ? (
+            <span style={styles.groupCount}>{sessions.length}</span>
+          ) : null}
+          <span style={styles.chevron(open)}>
+            <ui.IconChevronDownOutlineRegular />
+          </span>
+        </button>
+        {open ? (
+          <>
+            <div style={local.toolbar}>
+              <p
+                style={
+                  notice?.tone === 'error'
+                    ? { ...local.toolbarText, color: 'var(--dsw-alias-label-error)' }
+                    : local.toolbarText
+                }
+              >
+                {notice === undefined ? t('sessionAdminHint') : notice.text}
+              </p>
+              <ui.Button variant="outline" disabled={busy} onClick={() => void refresh()}>
+                {t('sessionRefresh')}
+              </ui.Button>
+            </div>
+            {list.phase === 'loading' ? <p style={local.empty}>{t('sessionLoading')}</p> : null}
+            {list.phase === 'failed' ? (
+              <p style={{ ...local.empty, color: 'var(--dsw-alias-label-error)' }}>
+                {t('sessionLoadFailed', { message: list.message })}
+              </p>
+            ) : null}
+            {list.phase === 'ready' && sessions.length === 0 ? (
+              <p style={local.empty}>{t('sessionEmpty')}</p>
+            ) : null}
+            {sessions.map((session: OneBotSessionSummary) => (
+              <div key={session.id}>
+                <div style={local.row}>
+                  <div style={local.main}>
+                    <div style={local.titleLine}>
+                      <span style={local.target} title={targetLabel(session, t)}>
+                        {targetLabel(session, t)}
+                      </span>
+                      <span style={local.robot}>{session.selfId}</span>
+                      <span style={local.badge(session.live)}>
+                        {session.live ? t('sessionLive') : t('sessionStored')}
+                      </span>
+                    </div>
+                    <div style={local.metaLine}>
+                      <span>
+                        {t('sessionCreated')} {formatTime(session.createdAt)}
+                      </span>
+                      <span>
+                        {t('sessionSize')} {formatBytes(session.sizeBytes)}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={local.actions}>
+                    <ui.Button variant="outline" onClick={() => void loadHistory(session.id)}>
+                      {t('sessionView')}
+                    </ui.Button>
+                    <ui.Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setNotice(undefined)
+                        setConfirm({ id: session.id, action: 'reset' })
+                      }}
+                    >
+                      {t('sessionReset')}
+                    </ui.Button>
+                    <ui.Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setNotice(undefined)
+                        setConfirm({ id: session.id, action: 'new' })
+                      }}
+                    >
+                      {t('sessionNew')}
+                    </ui.Button>
+                    <ui.Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setNotice(undefined)
+                        setConfirm({ id: session.id, action: 'delete' })
+                      }}
+                    >
+                      {t('sessionDelete')}
+                    </ui.Button>
+                  </div>
+                </div>
+                {confirm?.id === session.id ? (
+                  <div style={local.confirm}>
+                    <p style={local.confirmTitle}>{t(`${confirmPrefix}Title`)}</p>
+                    <p style={local.confirmBody}>
+                      {t(`${confirmPrefix}Body`, { target: pendingTarget })}
+                    </p>
+                    <div style={local.confirmActions}>
+                      <ui.Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => setConfirm(undefined)}
+                      >
+                        {t('confirmCancel')}
+                      </ui.Button>
+                      <ui.Button variant="primary" disabled={busy} onClick={() => void apply()}>
+                        {busy ? t('saving') : t('confirmOk')}
+                      </ui.Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </>
+        ) : null}
+      </section>
+
+      {viewing === undefined || history === undefined ? null : (
+        <div
+          style={local.overlay}
+          onMouseDown={(event: any) => {
+            if (event.target === event.currentTarget) closeDetail()
+          }}
+        >
+          <div style={local.dialog} role="dialog" aria-modal="true" aria-label={viewingTitle}>
+            <div style={local.dialogHeader}>
+              <div style={local.dialogHeadText}>
+                <p style={local.dialogTitle} title={viewingTitle}>
+                  {viewingTitle}
+                </p>
+                {history.phase === 'ready' ? (
+                  <p style={local.dialogCount}>
+                    {t('sessionHistoryCount', { count: history.total })}
+                  </p>
+                ) : null}
+              </div>
+              <ui.Button variant="outline" onClick={closeDetail}>
+                {t('sessionClose')}
+              </ui.Button>
+            </div>
+            <div style={local.dialogBody} ref={bodyRef}>
+              {history.phase === 'loading' ? (
+                <p style={local.empty}>{t('sessionLoading')}</p>
+              ) : null}
+              {history.phase === 'failed' ? (
+                <p style={{ ...local.empty, color: 'var(--dsw-alias-label-error)' }}>
+                  {t('sessionHistoryFailed', { message: history.message })}
+                </p>
+              ) : null}
+              {history.phase === 'ready' && history.items.length === 0 ? (
+                <p style={local.empty}>{t('sessionNoHistory')}</p>
+              ) : null}
+              {history.phase === 'ready' && history.items.length > 0 ? (
+                <>
+                  {history.error === undefined ? null : (
+                    <p style={{ ...local.empty, color: 'var(--dsw-alias-label-error)' }}>
+                      {t('sessionHistoryFailed', { message: history.error })}
+                    </p>
+                  )}
+                  {history.hasMore ? (
+                    <div style={local.loadMore}>
+                      <ui.Button
+                        variant="outline"
+                        disabled={history.loadingEarlier === true}
+                        onClick={() => void loadEarlier()}
+                      >
+                        {history.loadingEarlier === true
+                          ? t('sessionLoading')
+                          : t('sessionLoadEarlier')}
+                      </ui.Button>
+                    </div>
+                  ) : null}
+                  <div style={local.transcript}>
+                    {history.items.map((item: OneBotTranscriptItem) => {
+                      const user = item.role === 'user'
+                      return (
+                        <div key={item.seq} style={local.messageRow(user)}>
+                          <div style={local.avatar(user)}>{user ? 'U' : 'AI'}</div>
+                          <div style={local.bubbleWrap(user)}>
+                            <div style={local.messageMeta(user)}>
+                              <strong>
+                                {t(user ? 'sessionRoleUser' : 'sessionRoleAssistant')}
+                              </strong>
+                              <span>{formatTime(item.time)}</span>
+                            </div>
+                            <div style={local.bubble(user)}>{item.text}</div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

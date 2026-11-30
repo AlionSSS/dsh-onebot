@@ -1,17 +1,29 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Context } from "@deepseek-ai/cordis"
 import type { ModelCatalog } from "./model-catalog"
+import type {
+  OneBotSessionAdminAction,
+  OneBotSessionActionResult,
+  OneBotSessionHistory,
+  OneBotSessionList
+} from "./session-admin"
 import type { OneBotStatus } from "./types"
 
-/** Read-only endpoint the settings page polls; configuration writes never pass here. */
+/** Read-only and administrator endpoints of the settings page. */
 export const ONEBOT_STATUS_PATH = "/onebot/api"
 
-/** Read-only facts the browser half asks for. */
+/** Facts and administrator actions the browser half asks for. */
 export interface OneBotGatewayReaders {
   /** Live connection snapshot; called per request, never cached here. */
   readonly status: () => OneBotStatus
   /** Model routes the bot can be pinned to. */
   readonly models: () => Promise<ModelCatalog>
+  /** Stored OneBot conversations, newest first. */
+  readonly sessions: () => Promise<OneBotSessionList>
+  /** One page of a stored conversation. */
+  readonly history: (id: string, before?: number, limit?: number) => Promise<OneBotSessionHistory>
+  /** Destroy or rebuild one conversation. */
+  readonly action: (id: string, action: OneBotSessionAdminAction) => Promise<OneBotSessionActionResult>
 }
 
 interface WebServer {
@@ -47,6 +59,10 @@ export function registerOneBotStatusGateway(ctx: Context, readers: OneBotGateway
   )
 }
 
+const maxBodyBytes = 32 * 1024
+const readMethods = new Set(["status", "models"])
+const writeMethods = new Set(["sessions", "history", "session-action"])
+
 async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -72,21 +88,100 @@ async function handleRequest(
   const method = pathname.startsWith(`${ONEBOT_STATUS_PATH}/`)
     ? pathname.slice(ONEBOT_STATUS_PATH.length + 1)
     : ""
-  if (method !== "status" && method !== "models") {
-    writeJson(response, 404, failure("not-found", "unknown OneBot read method"))
+  if (!readMethods.has(method) && !writeMethods.has(method)) {
+    writeJson(response, 404, failure("not-found", "unknown OneBot method"))
     return
   }
-  // Drain the (empty) body so the socket can be reused by the next poll.
-  request.resume()
+  if (readMethods.has(method)) {
+    // Drain the (empty) body so the socket can be reused by the next poll.
+    request.resume()
+    try {
+      writeJson(response, 200, success(method === "status" ? readers.status() : await readers.models()))
+    } catch (error) {
+      writeJson(
+        response,
+        500,
+        failure("unavailable", error instanceof Error ? error.message : String(error))
+      )
+    }
+    return
+  }
+  let payload: unknown
   try {
-    writeJson(response, 200, success(method === "status" ? readers.status() : await readers.models()))
+    payload = await readJsonBody(request)
   } catch (error) {
+    writeJson(response, 400, failure("invalid-request", error instanceof Error ? error.message : String(error)))
+    return
+  }
+  const fields = payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : {}
+  if (method === "sessions") {
+    try {
+      writeJson(response, 200, success(await readers.sessions()))
+    } catch (error) {
+      writeJson(response, 500, failure("unavailable", errorText(error)))
+    }
+    return
+  }
+  let requestBody:
+    | { readonly kind: "history"; readonly id: string; readonly before?: number; readonly limit?: number }
+    | { readonly kind: "action"; readonly id: string; readonly action: OneBotSessionAdminAction }
+  try {
+    if (typeof fields.id !== "string" || fields.id === "") throw new Error("id is required")
+    if (method === "history") {
+      const before = optionalInteger(fields.before, "before")
+      const limit = optionalInteger(fields.limit, "limit")
+      requestBody = {
+        kind: "history",
+        id: fields.id,
+        ...(before === undefined ? {} : { before }),
+        ...(limit === undefined ? {} : { limit })
+      }
+    } else {
+      if (fields.action !== "reset" && fields.action !== "new" && fields.action !== "delete")
+        throw new Error("action must be reset, new or delete")
+      requestBody = { kind: "action", id: fields.id, action: fields.action }
+    }
+  } catch (error) {
+    writeJson(response, 400, failure("invalid-request", errorText(error)))
+    return
+  }
+  try {
     writeJson(
       response,
-      500,
-      failure("unavailable", error instanceof Error ? error.message : String(error))
+      200,
+      success(
+        requestBody.kind === "history"
+          ? await readers.history(requestBody.id, requestBody.before, requestBody.limit)
+          : await readers.action(requestBody.id, requestBody.action)
+      )
     )
+  } catch (error) {
+    writeJson(response, 500, failure("unavailable", errorText(error)))
   }
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buffer.byteLength
+    if (size > maxBodyBytes) throw new Error("request body too large")
+    chunks.push(buffer)
+  }
+  if (size === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
+  } catch {
+    throw new Error("invalid JSON body")
+  }
+}
+
+function optionalInteger(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new Error(`${name} must be a non-negative integer`)
+  return value
 }
 
 function trusted(request: IncomingMessage): boolean {
@@ -124,6 +219,10 @@ function failure(
   message: string
 ): { ok: false; error: { code: string; message: string } } {
   return { ok: false, error: { code, message } }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function writeJson(response: ServerResponse, status: number, body: unknown): void {

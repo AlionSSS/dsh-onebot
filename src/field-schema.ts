@@ -6,7 +6,7 @@ export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'mode
 /** Connection modes the transport implements. */
 export type TransportMode = 'forward-ws' | 'reverse-ws'
 
-export type GroupId = 'connection' | 'reply' | 'access' | 'advanced'
+export type GroupId = 'connection' | 'bot' | 'reply' | 'access' | 'advanced'
 
 /** A provider/model pair the bot is pinned to; both halves are empty when it inherits. */
 export interface ModelSelectionPair {
@@ -78,9 +78,15 @@ export const groups: readonly GroupSpec[] = [
     ]
   },
   {
-    id: 'reply',
+    id: 'bot',
     fields: [
       { key: 'persona', kind: 'paragraph' },
+      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
+    ]
+  },
+  {
+    id: 'reply',
+    fields: [
       { key: 'respondToPrivate', kind: 'boolean' },
       { key: 'respondToGroup', kind: 'boolean' },
       { key: 'quoteReplies', kind: 'boolean' },
@@ -88,7 +94,6 @@ export const groups: readonly GroupSpec[] = [
       { key: 'groupContextEnabled', kind: 'boolean' },
       { key: 'commandPrefix', kind: 'text', inline: true },
       { key: 'groupKeywords', kind: 'lines' },
-      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] },
       { key: 'segmentedReply', kind: 'boolean' },
       { key: 'segmentedReplyPattern', kind: 'text' },
       { key: 'segmentedReplyMaxChars', kind: 'number', min: 0 },
