@@ -43,6 +43,17 @@ const config = (overrides = {}) => ({
   ...overrides
 })
 
+await test("connection defaults follow the deployment", () => {
+  const defaults = (key) => Config.dict[key].meta.default
+  assert.equal(defaults("transport"), "forward-ws")
+  assert.equal(defaults("url"), "ws://127.0.0.1:3001")
+  assert.equal(defaults("listenHost"), "127.0.0.1")
+  assert.equal(defaults("listenPort"), 6199)
+  assert.equal(defaults("listenPath"), "/ws")
+  assert.equal(defaults("accessToken"), "")
+  assert.equal(defaults("reverseAccessToken"), "")
+})
+
 await test("the page covers every configuration field, and nothing else", () => {
   const shown = groups.flatMap((group) => group.fields.map((field) => field.key)).sort()
   const declared = Object.keys(Config.dict).sort()

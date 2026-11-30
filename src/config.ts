@@ -16,10 +16,10 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .string()
       .default("127.0.0.1")
       .description("反向 WebSocket 监听地址"),
-    listenPort: z.number().default(3002).min(1).max(65535).step(1).description("监听端口"),
+    listenPort: z.number().default(6199).min(1).max(65535).step(1).description("监听端口"),
     listenPath: z
       .string()
-      .default("/onebot")
+      .default("/ws")
       .description("反向 WebSocket 监听路径"),
     accessToken: z
       .string()

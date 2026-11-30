@@ -27,8 +27,8 @@ dsh plugin --profile web add dsh-onebot
 | `transport`         | `forward-ws`            | `forward-ws`、`reverse-ws` 或 `http` |
 | `url`               | `ws://127.0.0.1:3001`   | 正向 WS 地址（ws:// 或 wss://）      |
 | `listenHost`        | `127.0.0.1`             | 反向 WS 监听地址                     |
-| `listenPort`        | `3002`                  | 监听端口                             |
-| `listenPath`        | `/onebot`               | 监听路径                             |
+| `listenPort`        | `6199`                  | 监听端口                             |
+| `listenPath`        | `/ws`                   | 监听路径                             |
 | `accessToken`       | 空                      | 正向 WS 的出站令牌                   |
 | `reverseAccessToken` | 空                     | 反向 WS 的入站令牌，须与客户端一致   |
 | `reconnectInterval` | `5000`                  | 重连间隔（毫秒）                     |
@@ -66,8 +66,8 @@ dsh plugin --profile web add dsh-onebot
     transport: forward-ws
     url: ws://127.0.0.1:3001
     listenHost: 127.0.0.1
-    listenPort: 3002
-    listenPath: /onebot
+    listenPort: 6199
+    listenPath: /ws
     accessToken: ''
     reverseAccessToken: ''
     reconnectInterval: 5000
