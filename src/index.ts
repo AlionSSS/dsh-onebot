@@ -1,5 +1,6 @@
 import { CONNECTION_FIELDS, connectionShape, reconnects } from "./connection-fields"
 import { registerOneBotStatusGateway } from "./gateway"
+import { createModelCatalogReader } from "./model-catalog"
 import { OneBotClient } from "./onebot"
 import { Config } from "./config"
 import type { Context, Volatile } from "@deepseek-ai/cordis"
@@ -35,19 +36,27 @@ export type {
 } from "./types"
 export { connectionShape, reconnects } from "./connection-fields"
 export {
+  createModelCatalogReader,
+  type ModelCatalog,
+  type ModelRoute
+} from "./model-catalog"
+export {
   appliesToMode,
   changed,
   fieldOf,
   formatValue,
   groups,
   isConnectionField,
+  modelRoute,
   optionKey,
+  parseModelRoute,
   parseValue,
   urlSchemeOk,
   type FieldKind,
   type FieldSpec,
   type GroupId,
   type GroupSpec,
+  type ModelSelectionPair,
   type TransportMode
 } from "./field-schema"
 export { registerOneBotStatusGateway } from "./gateway"
@@ -87,7 +96,10 @@ export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   ctx.inject(["settings"], (sctx) =>
     sctx.effect(() => sctx.settings.configure({ auto: false }, ctx.fiber))
   )
-  registerOneBotStatusGateway(ctx, () => client.status())
+  registerOneBotStatusGateway(ctx, {
+    status: () => client.status(),
+    models: createModelCatalogReader(ctx)
+  })
   ctx.effect(() => {
     client.start()
     return () => client.stop()

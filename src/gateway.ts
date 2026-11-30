@@ -1,9 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Context } from "@deepseek-ai/cordis"
+import type { ModelCatalog } from "./model-catalog"
 import type { OneBotStatus } from "./types"
 
 /** Read-only endpoint the settings page polls; configuration writes never pass here. */
 export const ONEBOT_STATUS_PATH = "/onebot/api"
+
+/** Read-only facts the browser half asks for. */
+export interface OneBotGatewayReaders {
+  /** Live connection snapshot; called per request, never cached here. */
+  readonly status: () => OneBotStatus
+  /** Model routes the bot can be pinned to. */
+  readonly models: () => Promise<ModelCatalog>
+}
 
 interface WebServer {
   register(route: {
@@ -20,18 +29,18 @@ declare module "@deepseek-ai/cordis" {
 }
 
 /**
- * Serve the live connection status to the browser half.
+ * Serve the live connection status and model catalog to the browser half.
  * @param ctx - host plugin context.
- * @param read - current snapshot; called per request, never cached.
+ * @param readers - the read-only facts this route exposes.
  */
-export function registerOneBotStatusGateway(ctx: Context, read: () => OneBotStatus): void {
+export function registerOneBotStatusGateway(ctx: Context, readers: OneBotGatewayReaders): void {
   ctx.inject(["webServer"], (sctx) =>
     sctx.effect(
       () =>
         sctx.webServer.register({
           kind: "prefix",
           path: ONEBOT_STATUS_PATH,
-          handler: (request, response) => handleRequest(request, response, read)
+          handler: (request, response) => handleRequest(request, response, readers)
         }),
       "onebot: status API"
     )
@@ -41,7 +50,7 @@ export function registerOneBotStatusGateway(ctx: Context, read: () => OneBotStat
 async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
-  read: () => OneBotStatus
+  readers: OneBotGatewayReaders
 ): Promise<void> {
   if (request.method !== "POST")
     return writeJson(response, 405, failure("method-not-allowed", "POST only"))
@@ -63,14 +72,14 @@ async function handleRequest(
   const method = pathname.startsWith(`${ONEBOT_STATUS_PATH}/`)
     ? pathname.slice(ONEBOT_STATUS_PATH.length + 1)
     : ""
-  if (method !== "status") {
-    writeJson(response, 404, failure("not-found", "unknown OneBot status method"))
+  if (method !== "status" && method !== "models") {
+    writeJson(response, 404, failure("not-found", "unknown OneBot read method"))
     return
   }
   // Drain the (empty) body so the socket can be reused by the next poll.
   request.resume()
   try {
-    writeJson(response, 200, success(read()))
+    writeJson(response, 200, success(method === "status" ? readers.status() : await readers.models()))
   } catch (error) {
     writeJson(
       response,

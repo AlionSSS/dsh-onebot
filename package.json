@@ -1,7 +1,7 @@
 {
   "name": "dsh-onebot",
   "description": "OneBot v11 HTTP and WebSocket adapter for DeepSeek Harness",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "engines": {
     "dsh": "^0.2.1-rc.2"
   },
@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "build": "rimraf lib && rolldown -c rolldown.config.js",
-    "test": "node --run build && node --test --test-timeout=15000 tests/compatibility.test.mjs tests/protocol.test.mjs tests/session-control.test.mjs tests/images.test.mjs tests/volatile-context.test.mjs tests/settings-page.test.mjs tests/reverse-ws.test.mjs",
+    "test": "node --run build && node --test --test-timeout=15000 tests/compatibility.test.mjs tests/protocol.test.mjs tests/session-control.test.mjs tests/images.test.mjs tests/volatile-context.test.mjs tests/settings-page.test.mjs tests/model-catalog.test.mjs tests/reverse-ws.test.mjs",
     "lint": "oxlint",
     "lint-fix": "oxlint --fix && oxfmt",
     "format": "oxfmt",

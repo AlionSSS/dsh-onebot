@@ -1,5 +1,7 @@
 /** The browser half's adapter over the host configuration form and status route. */
 
+import type { ModelCatalog } from '../model-catalog'
+
 /** What the page renders from one configuration snapshot. */
 export interface SettingsView {
   readonly status: 'loading' | 'ready' | 'unavailable'
@@ -26,6 +28,11 @@ export type StatusResult =
   | { readonly ok: true; readonly value: StatusView }
   | { readonly ok: false; readonly message: string }
 
+/** Outcome of one model-catalog read. */
+export type ModelCatalogResult =
+  | { readonly ok: true; readonly value: ModelCatalog }
+  | { readonly ok: false; readonly message: string }
+
 /** What the slot entry's injection face hands the page. */
 export interface SettingsController {
   readonly getSnapshot: () => SettingsView
@@ -36,6 +43,8 @@ export interface SettingsController {
     revision?: number
   ) => Promise<boolean>
   readonly status: () => Promise<StatusResult>
+  /** Model routes the bot can be pinned to, read from the host registry. */
+  readonly models: () => Promise<ModelCatalogResult>
 }
 
 /** Narrow one host configuration section onto the page's own view. */
@@ -45,6 +54,32 @@ function project(snapshot: any): SettingsView {
     values: snapshot.value,
     writable: snapshot.writable === true,
     revision: snapshot.revision
+  }
+}
+
+/** Read one POST-only host route and unwrap its envelope. */
+function reader<T>(
+  endpoint: string,
+  method: string
+): () => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {
+  return async () => {
+    try {
+      const response = await fetch(`${endpoint}/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      })
+      const body = (await response.json()) as {
+        ok?: boolean
+        value?: T
+        error?: { message?: string }
+      }
+      if (!response.ok || body.ok !== true || body.value === undefined)
+        return { ok: false, message: body.error?.message ?? `HTTP ${response.status}` }
+      return { ok: true, value: body.value }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
   }
 }
 
@@ -70,20 +105,7 @@ export function createSettingsController(configForms: any, endpoint: string): Se
       }
     },
     save: (ops, revision) => form.mutate(ops, revision),
-    status: async () => {
-      try {
-        const response = await fetch(`${endpoint}/status`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{}'
-        })
-        const body = (await response.json()) as { ok?: boolean; value?: StatusView; error?: { message?: string } }
-        if (!response.ok || body.ok !== true || body.value === undefined)
-          return { ok: false, message: body.error?.message ?? `HTTP ${response.status}` }
-        return { ok: true, value: body.value }
-      } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) }
-      }
-    }
+    status: reader<StatusView>(endpoint, 'status'),
+    models: reader<ModelCatalog>(endpoint, 'models')
   }
 }

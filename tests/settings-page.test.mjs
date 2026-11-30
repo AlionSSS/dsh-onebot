@@ -10,6 +10,8 @@ import {
   formatValue,
   groups,
   isConnectionField,
+  modelRoute,
+  parseModelRoute,
   parseValue,
   reconnects,
   urlSchemeOk
@@ -55,9 +57,36 @@ await test("connection defaults follow the deployment", () => {
 })
 
 await test("the page covers every configuration field, and nothing else", () => {
-  const shown = groups.flatMap((group) => group.fields.map((field) => field.key)).sort()
-  const declared = Object.keys(Config.dict).sort()
+  const order = (a, b) => a.localeCompare(b)
+  const shown = groups
+    .flatMap((group) => group.fields.flatMap((field) => [...(field.keys ?? [field.key])]))
+    .sort(order)
+  const declared = Object.keys(Config.dict).sort(order)
   assert.deepEqual(shown, declared)
+})
+
+await test("the model row writes one provider/model pair", () => {
+  const row = fieldOf("model")
+  assert.deepEqual(row.keys, ["modelProvider", "model"])
+  assert.equal(modelRoute("deepseek", "deepseek-chat"), "deepseek/deepseek-chat")
+  assert.equal(modelRoute("", "deepseek-chat"), "")
+  assert.equal(modelRoute("deepseek", ""), "")
+  assert.deepEqual(parseModelRoute(""), { provider: "", model: "" })
+  assert.deepEqual(parseModelRoute("vendor/qwen/qwen2.5"), {
+    provider: "vendor",
+    model: "qwen/qwen2.5"
+  })
+  assert.equal(parseModelRoute("only-provider"), undefined)
+  assert.equal(parseModelRoute("/model"), undefined)
+  assert.equal(parseModelRoute("provider/"), undefined)
+  assert.deepEqual(parseValue(row, ""), { provider: "", model: "" })
+  assert.equal(parseValue(row, "provider/"), undefined)
+  assert.equal(changed(row, "a/b", { provider: "a", model: "b" }), false)
+  assert.equal(changed(row, "a/b", { provider: "a", model: "c" }), true)
+  assert.equal(changed(row, "", { provider: "a", model: "b" }), true)
+  assert.equal(changed(row, "a/", { provider: "", model: "" }), true)
+  assert.equal(formatValue(row, { provider: "a", model: "b" }), "a/b")
+  assert.equal(formatValue(row, {}), "")
 })
 
 await test("only connection fields rebuild the transport", () => {
@@ -119,7 +148,6 @@ await test("the outbound URL must be a WebSocket address", () => {
 
 await test("text may be blank unless the field is required", () => {
   assert.equal(parseValue(fieldOf("commandPrefix"), ""), "")
-  assert.equal(parseValue(fieldOf("model"), ""), "")
   assert.equal(parseValue(fieldOf("url"), ""), undefined)
   assert.equal(parseValue(fieldOf("url"), "   "), undefined)
   assert.equal(parseValue(fieldOf("url"), "ws://127.0.0.1:3001"), "ws://127.0.0.1:3001")

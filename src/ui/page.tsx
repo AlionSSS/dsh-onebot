@@ -10,10 +10,12 @@ import {
   isConnectionField,
   parseValue,
   urlSchemeOk,
+  type FieldSpec,
+  type ModelSelectionPair,
   type TransportMode
 } from '../field-schema'
 import { styles } from './styles'
-import type { SettingsController } from './controller'
+import type { ModelCatalogResult, SettingsController } from './controller'
 
 /** How often the strip re-reads the host while the page is visible. */
 const POLL_MS = 3000
@@ -39,6 +41,18 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
   const [saving, setSaving] = React.useState(false)
   const [notice, setNotice] = React.useState(undefined as Notice)
   const [status, setStatus] = React.useState({ phase: 'loading' } as StatusState)
+  const [catalog, setCatalog] = React.useState(undefined as ModelCatalogResult | undefined)
+  // The model picker's contents come from the host registry, so they are read
+  // once per mount; leaving and returning to the section picks up new providers.
+  React.useEffect(() => {
+    let disposed = false
+    void settings.models().then((result) => {
+      if (!disposed) setCatalog(result)
+    })
+    return () => {
+      disposed = true
+    }
+  }, [settings])
   // The confirmation replaces the save bar, so a click can never look inert.
   const dockRef = React.useRef(null)
   React.useEffect(() => {
@@ -85,6 +99,10 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
 
   const values: Readonly<Record<string, any>> = view.values ?? {}
   const editable = view.status === 'ready' && view.writable
+  const catalogFailure =
+    catalog !== undefined && !catalog.ok
+      ? t('modelCatalogFailed', { message: catalog.message })
+      : undefined
   // The transport-mode menu decides which connection fields are worth showing:
   // forward mode never reads the listen triple, server modes never read the peer URL.
   const mode = ((Object.hasOwn(draft, 'transport') ? draft.transport : values.transport) ??
@@ -94,6 +112,14 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     fields: group.fields.filter((field) => appliesToMode(field, mode))
   }))
   const visibleKeys = new Set(visibleGroups.flatMap((group) => group.fields.map((field) => field.key)))
+  /** The stored value one row edits; a model row spans the provider/model pair. */
+  const stored = (spec: FieldSpec) =>
+    spec.kind === 'model'
+      ? { provider: values.modelProvider ?? '', model: values.model ?? '' }
+      : values[spec.key]
+  /** What the row shows: the staged draft, or the stored value. */
+  const display = (spec: FieldSpec) =>
+    Object.hasOwn(draft, spec.key) ? draft[spec.key] : formatValue(spec, stored(spec))
   const invalid = new Map<string, string>()
   const dirty: string[] = []
   for (const key of Object.keys(draft)) {
@@ -104,11 +130,13 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     if (parsed === undefined) {
       invalid.set(
         key,
-        spec.kind === 'number'
-          ? spec.max === undefined
-            ? t('invalidNumber', { min: spec.min ?? 0 })
-            : t('invalidRange', { min: spec.min ?? 0, max: spec.max })
-          : t('invalidEmpty')
+        spec.kind === 'model'
+          ? t('modelIncomplete')
+          : spec.kind === 'number'
+            ? spec.max === undefined
+              ? t('invalidNumber', { min: spec.min ?? 0 })
+              : t('invalidRange', { min: spec.min ?? 0, max: spec.max })
+            : t('invalidEmpty')
       )
       continue
     }
@@ -116,7 +144,7 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
       invalid.set(key, t('invalidUrlScheme', { scheme: 'ws://' }))
       continue
     }
-    if (changed(spec, draft[key], values[key])) dirty.push(key)
+    if (changed(spec, draft[key], stored(spec))) dirty.push(key)
   }
   const rebuilds = dirty.some(isConnectionField)
 
@@ -132,7 +160,17 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
       const spec = fieldOf(key)
       if (spec === undefined) continue
       const value = parseValue(spec, draft[key])
-      if (value !== undefined) ops.push({ op: 'set', path: [key], value })
+      if (value === undefined) continue
+      // One picker writes the pair, so both keys land in the same revision.
+      if (spec.kind === 'model') {
+        const pair = value as ModelSelectionPair
+        ops.push(
+          { op: 'set', path: ['modelProvider'], value: pair.provider },
+          { op: 'set', path: ['model'], value: pair.model }
+        )
+        continue
+      }
+      ops.push({ op: 'set', path: [key], value })
     }
     if (ops.length === 0) return
     setSaving(true)
@@ -247,11 +285,10 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                         invalid={invalid.get(spec.key)}
                         disabled={!editable}
                         t={t}
-                        value={
-                          Object.hasOwn(draft, spec.key)
-                            ? draft[spec.key]
-                            : formatValue(spec, values[spec.key])
-                        }
+                        value={display(spec)}
+                        catalog={catalog?.ok === true ? catalog.value : undefined}
+                        catalogPending={catalog === undefined}
+                        catalogError={catalogFailure}
                         onChange={(next: string | boolean) => edit(spec.key, next)}
                       />
                     ))}

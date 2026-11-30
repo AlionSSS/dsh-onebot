@@ -1,12 +1,18 @@
 import { CONNECTION_FIELDS } from './connection-fields'
 
 /** How one configuration value is edited and rendered. */
-export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum'
+export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'model'
 
 /** Connection modes the transport implements. */
 export type TransportMode = 'forward-ws' | 'reverse-ws'
 
 export type GroupId = 'connection' | 'reply' | 'access' | 'advanced'
+
+/** A provider/model pair the bot is pinned to; both halves are empty when it inherits. */
+export interface ModelSelectionPair {
+  readonly provider: string
+  readonly model: string
+}
 
 /** One editable configuration field. */
 export interface FieldSpec {
@@ -24,6 +30,8 @@ export interface FieldSpec {
   readonly secret?: boolean
   /** Modes this field matters for; absent means every mode. */
   readonly modes?: readonly TransportMode[]
+  /** Every configuration key one row writes, when it spans more than one. */
+  readonly keys?: readonly string[]
 }
 
 /** One collapsible group of fields. */
@@ -74,8 +82,7 @@ export const groups: readonly GroupSpec[] = [
       { key: 'groupContextEnabled', kind: 'boolean' },
       { key: 'commandPrefix', kind: 'text' },
       { key: 'groupKeywords', kind: 'lines' },
-      { key: 'modelProvider', kind: 'text' },
-      { key: 'model', kind: 'text' }
+      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
     ]
   },
   {
@@ -128,10 +135,33 @@ export function urlSchemeOk(value: string): boolean {
   }
 }
 
+/**
+ * Encode one provider/model pair as the picker's single value.
+ *
+ * The pair is stored in two configuration keys; the row shows them joined at the
+ * first `/`, which is unambiguous because a provider route key never contains one.
+ * Either half blank means the row carries no pin at all.
+ */
+export function modelRoute(provider: string, model: string): string {
+  return provider === '' || model === '' ? '' : `${provider}/${model}`
+}
+
+/** Decode a picker value; `undefined` when only one half is filled. */
+export function parseModelRoute(route: string): ModelSelectionPair | undefined {
+  if (route === '') return { provider: '', model: '' }
+  const at = route.indexOf('/')
+  if (at <= 0 || at === route.length - 1) return undefined
+  return { provider: route.slice(0, at), model: route.slice(at + 1) }
+}
+
 /** Text a field shows for one configuration value. */
 export function formatValue(field: FieldSpec, value: unknown): string | boolean {
   if (field.kind === 'boolean') return value === true
   if (field.kind === 'lines') return Array.isArray(value) ? value.join('\n') : ''
+  if (field.kind === 'model') {
+    const pair = (value ?? {}) as Partial<ModelSelectionPair>
+    return modelRoute(pair.provider ?? '', pair.model ?? '')
+  }
   if (typeof value === 'string') return value
   if (typeof value === 'number') return String(value)
   return ''
@@ -141,6 +171,7 @@ export function formatValue(field: FieldSpec, value: unknown): string | boolean 
 export function parseValue(field: FieldSpec, draft: string | boolean): unknown {
   if (field.kind === 'boolean') return draft === true
   if (typeof draft !== 'string') return undefined
+  if (field.kind === 'model') return parseModelRoute(draft)
   if (field.kind === 'lines')
     return [...new Set(draft.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))]
   if (field.kind === 'enum') return field.options?.includes(draft) ? draft : undefined
@@ -155,6 +186,12 @@ export function parseValue(field: FieldSpec, draft: string | boolean): unknown {
 
 /** Compare a draft against the stored value it would replace. */
 export function changed(field: FieldSpec, draft: string | boolean, stored: unknown): boolean {
+  if (field.kind === 'model') {
+    const parsed = parseModelRoute(typeof draft === 'string' ? draft : '')
+    if (parsed === undefined) return true
+    const pair = (stored ?? {}) as Partial<ModelSelectionPair>
+    return parsed.provider !== (pair.provider ?? '') || parsed.model !== (pair.model ?? '')
+  }
   const parsed = parseValue(field, draft)
   if (parsed === undefined) return true
   if (field.kind === 'lines') return JSON.stringify(parsed) !== JSON.stringify(stored ?? [])
