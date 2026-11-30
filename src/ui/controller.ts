@@ -20,6 +20,8 @@ export interface StatusView {
   readonly sessions: number
   readonly groupContextGroups: number
   readonly groupContextMessages: number
+  /** Optional capabilities the host actually provides right now. */
+  readonly capabilities: { readonly memory: boolean }
   readonly version: string
 }
 

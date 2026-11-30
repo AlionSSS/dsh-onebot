@@ -7,6 +7,7 @@ export const zh = {
 
   connection: '连接',
   reply: '回复行为',
+  capabilities: '机器人能力',
   access: '访问控制',
   advanced: '高级',
 
@@ -51,6 +52,14 @@ export const zh = {
   modelLoading: '正在读取可用模型…',
   modelIncomplete: '供应商和模型 ID 都要填。',
   modelCatalogFailed: '读不到可用模型列表：{message}。请检查 DSH 的模型供应商配置后重新打开此页。',
+
+  memoryEnabled: '记忆能力',
+  memoryEnabledHint: '每轮注入画像与情景记忆，并允许模型调用 recall_memory 检索；关掉后模型只看到当前对话。',
+  replyToolEnabled: '发图工具（onebot_reply）',
+  replyToolEnabledHint: '允许模型发图或改写本轮回复；关掉后只用最终文本回复。',
+  inheritHostTools: '继承宿主工具',
+  inheritHostToolsHint: '把宿主启用的全局工具一并交给机器人；关掉后只保留机器人自己注册的工具。',
+  capabilityUnavailable: '当前部署没有提供这项能力（缺插件或未启用），开关不会生效。',
 
   userAccessMode: '用户访问模式',
   userAccessModeHint: '不限制、仅允许名单，或拦截名单。',
@@ -123,6 +132,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   connection: 'Connection',
   reply: 'Replies',
+  capabilities: 'Bot capabilities',
   access: 'Access',
   advanced: 'Advanced',
 
@@ -167,6 +177,14 @@ export const en: Record<keyof typeof zh, string> = {
   modelLoading: 'Reading available models…',
   modelIncomplete: 'Fill in both the provider and the model ID.',
   modelCatalogFailed: 'Could not read the model list: {message}. Check the DSH model provider configuration, then reopen this page.',
+
+  memoryEnabled: 'Memory',
+  memoryEnabledHint: 'Inject persona and episodic memory each turn and let the model call recall_memory; off leaves only the current conversation.',
+  replyToolEnabled: 'Image reply tool (onebot_reply)',
+  replyToolEnabledHint: 'Let the model send images or replace the turn text; off replies with the final text only.',
+  inheritHostTools: 'Inherit host tools',
+  inheritHostToolsHint: 'Hand the host global tools to the bot; off keeps only the tools this plugin registers.',
+  capabilityUnavailable: 'This deployment does not provide the capability (plugin missing or disabled), so the switch has no effect.',
 
   userAccessMode: 'User access mode',
   userAccessModeHint: 'No filtering, allowlist only, or blocklist.',

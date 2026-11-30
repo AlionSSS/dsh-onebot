@@ -65,6 +65,18 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .boolean()
       .default(true)
       .description("把未被叫到的群聊消息作为前文带入下一次群聊回复"),
+    memoryEnabled: z
+      .boolean()
+      .default(true)
+      .description("启用记忆能力：每轮注入记忆上下文并暴露记忆检索工具（需安装记忆插件）"),
+    replyToolEnabled: z
+      .boolean()
+      .default(true)
+      .description("向模型暴露 onebot_reply 工具：发图或改写本轮回复"),
+    inheritHostTools: z
+      .boolean()
+      .default(true)
+      .description("把宿主启用的全局工具交给机器人；关闭后只保留机器人自己注册的工具"),
     imageHosts: z
       .array(z.string())
       .default([])

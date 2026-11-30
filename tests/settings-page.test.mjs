@@ -65,6 +65,24 @@ await test("the page covers every configuration field, and nothing else", () => 
   assert.deepEqual(shown, declared)
 })
 
+await test("bot capabilities are switches that default to on", () => {
+  const group = groups.find((entry) => entry.id === "capabilities")
+  assert.deepEqual(
+    group.fields.map((field) => field.key),
+    ["memoryEnabled", "replyToolEnabled", "inheritHostTools"]
+  )
+  assert.deepEqual(group.fields.map((field) => field.kind), ["boolean", "boolean", "boolean"])
+  // Memory is the only row the host can report as unavailable.
+  assert.deepEqual(
+    groups.flatMap((entry) => entry.fields).filter((field) => field.requires !== undefined).map((field) => field.key),
+    ["memoryEnabled"]
+  )
+  assert.equal(fieldOf("memoryEnabled").requires, "memory")
+  for (const key of ["memoryEnabled", "replyToolEnabled", "inheritHostTools"])
+    assert.equal(Config.dict[key].meta.default, true, `${key} defaults to on`)
+  assert.equal(isConnectionField("inheritHostTools"), false)
+})
+
 await test("the model row writes one provider/model pair", () => {
   const row = fieldOf("model")
   assert.deepEqual(row.keys, ["modelProvider", "model"])
