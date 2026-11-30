@@ -35,6 +35,7 @@ export {
   commandAllowed,
   keywordMatched,
   mentionsSelf,
+  messageContent,
   repliesToSelf,
   replySegments,
   senderLabel,

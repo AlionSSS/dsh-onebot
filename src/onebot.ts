@@ -493,7 +493,7 @@ export class OneBotClient {
       agentCtx.systemPrompt.context({
         name: "onebot:message-source",
         order: 100,
-        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, ${scope}. Answer normally: the final assistant text is sent once this turn is idle. Group replies quote the inbound message only when the host enables it; private replies never quote. Call onebot_reply only to send images or replace that text.`
+        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, ${scope}. Answer normally: the final assistant text is sent once this turn is idle. A body of [mention:self] means the sender mentioned the bot without any words: answer that call. Group replies quote the inbound message only when the host enables it; private replies never quote. Call onebot_reply only to send images or replace that text.`
       })
       agentCtx.tools.register(this.replyTool(reply))
     }

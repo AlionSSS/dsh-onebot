@@ -204,7 +204,7 @@ export function messageText(event: OneBotMessageEvent): string {
 export function messageContent(event: OneBotMessageEvent, stripPrefix = ''): string {
   const selfId = String(event.self_id)
   let remaining = stripPrefix
-  return messageSegments(event)
+  const content = messageSegments(event)
     .map((segment) => {
       if (segment.type !== 'text' || typeof segment.data.text !== 'string')
         return segmentContent(segment, selfId)
@@ -214,6 +214,11 @@ export function messageContent(event: OneBotMessageEvent, stripPrefix = ''): str
     })
     .join('')
     .trim()
+  // A mention of the bot is stripped from the body, so a message that does nothing
+  // but mention the bot reads as empty. Keep the mention as a marker: it is the
+  // whole message, and the turn still has to answer it.
+  if (content === '' && mentionsSelf(event)) return '[mention:self]'
+  return content
 }
 
 export function repliesToSelf(

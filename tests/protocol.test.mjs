@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   accessAllowed,
   commandAllowed,
+  messageContent,
   repliesToSelf,
   replySegments,
   senderLabel,
@@ -62,6 +63,20 @@ await test("group chat requires being addressed when groupMentionOnly is true", 
   )
   assert.equal(accessAllowed(group("/isla hello"), { ...base, commandPrefix: "/isla " }), true)
   assert.equal(accessAllowed(group("hello"), { ...base, groupMentionOnly: false }), true)
+})
+
+await test("a bare mention of the bot is still content, so the turn runs", () => {
+  const bare = group([{ type: "at", data: { qq: "42" } }])
+  assert.equal(accessAllowed(bare, base), true)
+  assert.equal(messageContent(bare), "[mention:self]")
+  // Words next to the mention are untouched.
+  assert.equal(
+    messageContent(group([{ type: "at", data: { qq: "42" } }, { type: "text", data: { text: " 在吗" } }])),
+    "在吗"
+  )
+  // Mentioning someone else is not an empty self-address.
+  assert.equal(messageContent(group([{ type: "at", data: { qq: "9" } }])), "[mention:9]")
+  assert.equal(messageContent(privateChat([{ type: "at", data: { qq: "42" } }])), "[mention:self]")
 })
 
 await test("a reply to a message the bot sent wakes the group", () => {
