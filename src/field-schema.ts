@@ -6,7 +6,7 @@ export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'mode
 /** Connection modes the transport implements. */
 export type TransportMode = 'forward-ws' | 'reverse-ws'
 
-export type GroupId = 'connection' | 'reply' | 'capabilities' | 'access' | 'advanced'
+export type GroupId = 'connection' | 'reply' | 'access' | 'advanced'
 
 /** A provider/model pair the bot is pinned to; both halves are empty when it inherits. */
 export interface ModelSelectionPair {
@@ -32,11 +32,6 @@ export interface FieldSpec {
   readonly modes?: readonly TransportMode[]
   /** Every configuration key one row writes, when it spans more than one. */
   readonly keys?: readonly string[]
-  /**
-   * Optional capability this field depends on. The page keeps the row visible
-   * but disabled while the host reports the capability as absent.
-   */
-  readonly requires?: 'memory'
   /**
    * Put the control on the label's right instead of under it. Enums, numbers
    * and the model picker always do; a short single-line text opts in here.
@@ -93,14 +88,6 @@ export const groups: readonly GroupSpec[] = [
       { key: 'commandPrefix', kind: 'text', inline: true },
       { key: 'groupKeywords', kind: 'lines' },
       { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
-    ]
-  },
-  {
-    id: 'capabilities',
-    fields: [
-      { key: 'memoryEnabled', kind: 'boolean', requires: 'memory' },
-      { key: 'replyToolEnabled', kind: 'boolean' },
-      { key: 'inheritHostTools', kind: 'boolean' }
     ]
   },
   {

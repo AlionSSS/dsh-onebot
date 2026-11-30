@@ -88,12 +88,6 @@ export interface OneBotConfig {
   groupMentionOnly: boolean
   /** Carry unaddressed group messages into the next group turn as earlier context. */
   groupContextEnabled: boolean
-  /** Offer the memory plugin's per-turn context and tools; inert without that plugin. */
-  memoryEnabled: boolean
-  /** Offer the `onebot_reply` tool so the model can send images or replace the turn's text. */
-  replyToolEnabled: boolean
-  /** Let the bot see the host's global tools; false leaves only tools the bot registers itself. */
-  inheritHostTools: boolean
   /**
    * Optional escape hatch for inbound images. Leave empty normally: proxy fake-IP answers already
    * pass. Only when a host is still rejected, list it here (exact or subdomain) to trust it
@@ -134,7 +128,5 @@ export interface OneBotStatus extends OneBotTransportStatus {
   readonly groupContextGroups: number
   /** Cached unaddressed messages across those groups. */
   readonly groupContextMessages: number
-  /** Optional capabilities the host actually provides right now. */
-  readonly capabilities: { readonly memory: boolean }
   readonly version: string
 }

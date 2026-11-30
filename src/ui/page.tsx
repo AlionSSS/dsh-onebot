@@ -27,7 +27,7 @@ type Draft = Record<string, string | boolean>
 
 type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
 
-/** The OneBot settings section: live status on top, five editable groups below. */
+/** The OneBot settings section: live status on top, four editable groups below. */
 export function OneBotSettingsPage(props: { t: any; settings: SettingsController }) {
   const { t, settings } = props
   const view = React.useSyncExternalStore(
@@ -99,16 +99,6 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
 
   const values: Readonly<Record<string, any>> = view.values ?? {}
   const editable = view.status === 'ready' && view.writable
-  const capabilities = status.value?.capabilities
-  /**
-   * A row whose optional capability is missing stays visible but frozen: the
-   * explanation is in its hint, and there is nothing the reader can do here.
-   * Until the first status poll lands the row is simply editable.
-   */
-  const available = (spec: FieldSpec) =>
-    spec.requires === undefined ||
-    capabilities === undefined ||
-    capabilities[spec.requires] !== false
   const catalogFailure =
     catalog !== undefined && !catalog.ok
       ? t('modelCatalogFailed', { message: catalog.message })
@@ -136,7 +126,6 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     if (!visibleKeys.has(key)) continue
     const spec = fieldOf(key)
     if (spec === undefined) continue
-    if (!available(spec)) continue
     const parsed = parseValue(spec, draft[key])
     if (parsed === undefined) {
       invalid.set(
@@ -289,13 +278,9 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                         spec={spec}
                         first={index === 0}
                         label={t(spec.key)}
-                        hint={
-                          available(spec)
-                            ? t(`${spec.key}Hint`)
-                            : t('capabilityUnavailable')
-                        }
+                        hint={t(`${spec.key}Hint`)}
                         invalid={invalid.get(spec.key)}
-                        disabled={!editable || !available(spec)}
+                        disabled={!editable}
                         t={t}
                         value={display(spec)}
                         catalog={catalog?.ok === true ? catalog.value : undefined}

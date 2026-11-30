@@ -67,8 +67,6 @@ interface SessionEntry {
   reply: ReplyState
   /** Agent scope, kept so each turn can register its own memory tools. */
   scope?: Context
-  /** Host-tool restriction currently in force, and the value it was applied for. */
-  hostTools?: { readonly inherit: boolean; readonly dispose: () => void }
 }
 
 interface GroupContextEntry {
@@ -192,7 +190,6 @@ export class OneBotClient {
       sessions: this.sessions.size,
       groupContextGroups: this.groupContext.size,
       groupContextMessages,
-      capabilities: { memory: this.ctx.get("onebotInteraction") !== undefined },
       version: packageVersion
     }
   }
@@ -317,31 +314,6 @@ export class OneBotClient {
     } catch {
       this.ctx.logger.warn("onebot: interaction command failed")
       return undefined
-    }
-  }
-
-  /**
-   * Keep the session's host-tool restriction in step with the switch. A
-   * restriction only hides the host's global tools; what this plugin registers
-   * in the agent scope (the reply tool, the per-turn memory tools) stays
-   * visible, so flipping the switch never takes away the bot's own surface.
-   */
-  private applyHostTools(entry: SessionEntry, inherit: boolean): void {
-    if (entry.hostTools?.inherit === inherit) return
-    const previous = entry.hostTools
-    entry.hostTools = undefined
-    try {
-      previous?.dispose()
-    } catch {
-      this.ctx.logger.warn("onebot: could not lift the host tool restriction")
-    }
-    if (inherit || entry.scope === undefined) return
-    try {
-      entry.hostTools = { inherit, dispose: entry.scope.tools.restrict({ allow: [] }) }
-    } catch (error) {
-      this.ctx.logger.warn(
-        `onebot: could not hide host tools: ${error instanceof Error ? error.message : String(error)}`
-      )
     }
   }
 
@@ -546,6 +518,7 @@ export class OneBotClient {
         order: 100,
         text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, ${scope}. Answer normally: the final assistant text is sent once this turn is idle. A body of [mention:self] means the sender mentioned the bot without any words: answer that call. Group replies quote the inbound message only when the host enables it; private replies never quote. Call onebot_reply only to send images or replace that text.`
       })
+      agentCtx.tools.register(this.replyTool(reply))
     }
     const options = {
       agentOptions: { provider: selection.provider, model: selection.model },
@@ -621,8 +594,6 @@ export class OneBotClient {
     await agent.whenIdle()
     if (this.stopped) throw new Error("onebot: client is stopped")
     if (invalidated?.aborted) return
-    const config = this.source()
-    this.applyHostTools(entry, config.inheritHostTools !== false)
     // Group history and host memory are context for this message only; the durable
     // part is the sender-prefixed body plus the images this message carried.
     const leading: ContentBlock[] = []
@@ -646,57 +617,40 @@ export class OneBotClient {
         this.source().imageHosts
       ))
     )
-    // One switch covers everything the memory plugin offers this bot: the
-    // per-turn context and the tools it hands out. The turn still opens and
-    // closes so the plugin's own bookkeeping stays intact.
-    const memoryOn = config.memoryEnabled !== false
-    const memory = memoryOn ? turn?.context?.() : undefined
+    const memory = turn?.context?.()
     const content: ContentBlock[] = [...leading, ...durable]
     if (memory !== undefined && memory.trim() !== "")
       content.push({ type: "text", text: memory })
     if (this.stopped || invalidated?.aborted) return
-    // Tools belong to this turn: register them for the request and drop them with
-    // the turn, so a later message cannot call into a closed memory turn, and a
-    // switch flipped in settings applies from the next message.
+    // Host tools belong to this turn: register them for the request and drop them
+    // with the turn so a later message cannot call into a closed memory turn.
     const disposers: Array<() => void> = []
-    if (entry.scope !== undefined) {
-      if (config.replyToolEnabled !== false) {
-        try {
-          disposers.push(entry.scope.tools.register(this.replyTool(entry.reply)))
-        } catch (error) {
-          this.ctx.logger.warn(
-            `onebot: reply tool unavailable: ${error instanceof Error ? error.message : String(error)}`
+    if (turn !== undefined && entry.scope !== undefined) {
+      try {
+        for (const tool of turn.tools) {
+          disposers.push(
+            entry.scope.tools.register({
+              ...tool,
+              execute: async (args, exec) => {
+                if (
+                  !entry.reply.active ||
+                  turn.invalidated?.aborted ||
+                  !this.activeTurns.has(turn) ||
+                  exec.agent !== agent
+                )
+                  throw new Error("onebot: tool is unavailable outside the owning inbound turn")
+                return tool.execute(args, exec)
+              }
+            })
           )
         }
-      }
-      if (memoryOn && turn !== undefined) {
-        const memoryTools: Array<() => void> = []
-        try {
-          for (const tool of turn.tools) {
-            memoryTools.push(
-              entry.scope.tools.register({
-                ...tool,
-                execute: async (args, exec) => {
-                  if (
-                    !entry.reply.active ||
-                    turn.invalidated?.aborted ||
-                    !this.activeTurns.has(turn) ||
-                    exec.agent !== agent
-                  )
-                    throw new Error("onebot: tool is unavailable outside the owning inbound turn")
-                  return tool.execute(args, exec)
-                }
-              })
-            )
-          }
-          disposers.push(...memoryTools)
-        } catch (error) {
-          // A host that refuses late registrations must still answer the message.
-          for (const dispose of memoryTools) dispose()
-          this.ctx.logger.warn(
-            `onebot: memory tools unavailable: ${error instanceof Error ? error.message : String(error)}`
-          )
-        }
+      } catch (error) {
+        // A host that refuses late registrations must still answer the message.
+        for (const dispose of disposers) dispose()
+        disposers.length = 0
+        this.ctx.logger.warn(
+          `onebot: memory tools unavailable: ${error instanceof Error ? error.message : String(error)}`
+        )
       }
     }
     entry.reply.active = true

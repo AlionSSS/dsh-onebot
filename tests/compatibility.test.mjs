@@ -27,62 +27,56 @@ await test("DSH settings update reconnects transport and an existing session res
   })
   await Promise.all([once(upstream, "listening"), once(replacement, "listening")])
   const calls = []
-  let queuedReply
   let inbound
   let followups = 0
   let skipReplyTool = false
   let sessionEvents = []
   const offered = new Set()
-  const toolsByName = new Map()
-  let restrictions = []
   let offeredDuringTurn = []
   const sessionId = "onebot:42:onebot-v11:private:-:-:7"
-  const handle = {
-    agent: {
-      get session() {
-        return { seq: 0, snapshotEvents: () => sessionEvents }
-      },
-      async whenIdle() {
-        if (queuedReply) {
-          await queuedReply.execute({ text: "received", quote: true })
-          queuedReply = undefined
-        }
-      },
-      followup(message) {
-        followups += 1
-        inbound = message
-        offeredDuringTurn = [...offered]
-        if (!skipReplyTool && offered.has("onebot_reply")) queuedReply = toolsByName.get("onebot_reply")
-        else queuedReply = undefined
-      }
-    },
-    async dispose() {}
-  }
   ctx.provide("agentDefaultModel", {
     currentSelection: () => ({ provider: "test", model: "test" })
   })
   const mount = (options, id) => {
     calls.push(id)
+    // One queued call and one tool table per session: two sessions must not
+    // consume each other's queued reply or call into another session's tool.
+    let queuedReply
+    const tools = new Map()
     const agentCtx = new Context()
     agentCtx.provide("systemPrompt", { context() {} })
     agentCtx.provide("tools", {
       register(tool) {
-        toolsByName.set(tool.name, tool)
+        tools.set(tool.name, tool)
         offered.add(tool.name)
         return () => {
+          tools.delete(tool.name)
           offered.delete(tool.name)
-          toolsByName.delete(tool.name)
         }
       },
-      restrict(filter) {
-        restrictions.push(filter)
-        return () => {
-          restrictions = restrictions.filter((row) => row !== filter)
-        }
-      }
     })
     options.setup(agentCtx)
-    return handle
+    return {
+      agent: {
+        get session() {
+          return { seq: 0, snapshotEvents: () => sessionEvents }
+        },
+        async whenIdle() {
+          if (queuedReply) {
+            await queuedReply.execute({ text: "received", quote: true })
+            queuedReply = undefined
+          }
+        },
+        followup(message) {
+          followups += 1
+          inbound = message
+          offeredDuringTurn = [...offered]
+          queuedReply =
+            !skipReplyTool && tools.has("onebot_reply") ? tools.get("onebot_reply") : undefined
+        }
+      },
+      async dispose() {}
+    }
   }
   ctx.provide("agents", {
     async create(options) {
@@ -165,7 +159,6 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(first.transport, "forward-ws")
   assert.equal(first.state, "open")
   assert.equal(first.sessions, 0)
-  assert.deepEqual(first.capabilities, { memory: false }, "no interaction plugin, no memory")
   assert.equal(typeof first.version, "string")
   const fiber = entry.fiber
   // A field the transport reads per message must not drop the live link.
@@ -470,21 +463,7 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(request, ok(461))
   })
 
-  await t.test("the reply tool switch removes onebot_reply from the next turn", async () => {
-    await ctx.settings.update("custom-onebot", { replyToolEnabled: false })
-    sessionEvents = [{
-      type: "assistant/message",
-      data: { message: { content: [{ type: "text", text: "text only" }] } }
-    }]
-    const request = await nextReply(700)
-    assert.equal(offeredDuringTurn.includes("onebot_reply"), false)
-    assert.deepEqual(request.params.message, [{ type: "text", data: { text: "text only" } }])
-    reply(request, ok(462))
-    await ctx.settings.update("custom-onebot", { replyToolEnabled: true })
-    sessionEvents = []
-  })
-
-  await t.test("the memory switch gates both injected context and memory tools", async () => {
+  await t.test("host memory context and tools reach the turn when the interaction plugin is present", async () => {
     const memoryTool = {
       name: "recall_memory",
       description: "Recall stored memories.",
@@ -503,35 +482,20 @@ await test("DSH settings update reconnects transport and an existing session res
         })
       }
     })
-    assert.equal((await post("status")).value.capabilities.memory, true)
 
     const on = await nextReply(701)
     assert.ok(inbound.content.some((block) => block.type === "text" && block.text === "MEMORY: persona hint"))
     assert.ok(offeredDuringTurn.includes("recall_memory"))
     reply(on, ok(463))
 
-    await ctx.settings.update("custom-onebot", { memoryEnabled: false })
-    const off = await nextReply(702)
+    await fiber.dispose()
+    const after = await nextReply(702)
     assert.equal(
       inbound.content.some((block) => block.type === "text" && block.text === "MEMORY: persona hint"),
       false
     )
     assert.equal(offeredDuringTurn.includes("recall_memory"), false)
-    reply(off, ok(464))
-    await ctx.settings.update("custom-onebot", { memoryEnabled: true })
-    await fiber.dispose()
-  })
-
-  await t.test("turning host tools off restricts the agent scope, and back on releases it", async () => {
-    await ctx.settings.update("custom-onebot", { inheritHostTools: false })
-    const restricted = await nextReply(703)
-    assert.deepEqual(restrictions, [{ allow: [] }])
-    reply(restricted, ok(465))
-
-    await ctx.settings.update("custom-onebot", { inheritHostTools: true })
-    const released = await nextReply(704)
-    assert.deepEqual(restrictions, [])
-    reply(released, ok(466))
+    reply(after, ok(464))
   })
 
   socket.close()
