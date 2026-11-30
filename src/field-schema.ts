@@ -32,6 +32,11 @@ export interface FieldSpec {
   readonly modes?: readonly TransportMode[]
   /** Every configuration key one row writes, when it spans more than one. */
   readonly keys?: readonly string[]
+  /**
+   * Put the control on the label's right instead of under it. Enums, numbers
+   * and the model picker always do; a short single-line text opts in here.
+   */
+  readonly inline?: boolean
 }
 
 /** One collapsible group of fields. */
@@ -64,9 +69,9 @@ export const groups: readonly GroupSpec[] = [
     fields: [
       { key: 'transport', kind: 'enum', options: transportOptions },
       { key: 'url', kind: 'text', required: true, modes: ['forward-ws'] },
-      { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws'] },
+      { key: 'listenHost', kind: 'text', required: true, inline: true, modes: ['reverse-ws'] },
       { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws'] },
-      { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws'] },
+      { key: 'listenPath', kind: 'text', required: true, inline: true, modes: ['reverse-ws'] },
       { key: 'accessToken', kind: 'text', secret: true, modes: ['forward-ws'] },
       { key: 'reverseAccessToken', kind: 'text', secret: true, modes: ['reverse-ws'] },
       { key: 'heartbeatTimeout', kind: 'number', min: 0 }
@@ -80,7 +85,7 @@ export const groups: readonly GroupSpec[] = [
       { key: 'quoteReplies', kind: 'boolean' },
       { key: 'groupMentionOnly', kind: 'boolean' },
       { key: 'groupContextEnabled', kind: 'boolean' },
-      { key: 'commandPrefix', kind: 'text' },
+      { key: 'commandPrefix', kind: 'text', inline: true },
       { key: 'groupKeywords', kind: 'lines' },
       { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
     ]

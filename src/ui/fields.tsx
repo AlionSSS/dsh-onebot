@@ -151,14 +151,14 @@ function ModelControl(props: {
   )
 }
 
-/** Render one configuration row: label, control, and the hint under it. */
+/** Render one configuration row: label and hint on the left, control where it fits. */
 export function FieldRow(props: FieldRowProps) {
   const { spec, disabled, invalid } = props
   const [revealed, setRevealed] = React.useState(false)
   if (spec.kind === 'boolean') {
     return (
       <div style={props.first ? styles.fieldSwitchFirst : styles.fieldSwitch}>
-        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={styles.rowText}>
           <span style={styles.label}>{props.label}</span>
           <span style={styles.hint(false)}>{props.hint}</span>
         </span>
@@ -171,68 +171,84 @@ export function FieldRow(props: FieldRowProps) {
       </div>
     )
   }
+  // Choice, number and model rows are short enough to sit beside their label;
+  // free text and lists need the width, so they keep the stacked layout.
+  const inline =
+    spec.kind === 'enum' || spec.kind === 'model' || spec.kind === 'number' || spec.inline === true
+  const width = spec.kind === 'number' ? 120 : 200
+  const secret = spec.secret === true
+  let control: any
   if (spec.kind === 'model') {
+    control = (
+      <ModelControl
+        value={typeof props.value === 'string' ? props.value : ''}
+        disabled={disabled}
+        catalog={props.catalog}
+        pending={props.catalogPending === true}
+        t={props.t}
+        onChange={props.onChange}
+      />
+    )
+  } else if (spec.kind === 'enum') {
+    control = (
+      <EnumControl
+        spec={spec}
+        value={String(props.value)}
+        disabled={disabled}
+        t={props.t}
+        onChange={props.onChange}
+      />
+    )
+  } else if (spec.kind === 'lines') {
+    control = (
+      <textarea
+        rows={4}
+        spellCheck={false}
+        aria-label={props.label}
+        value={String(props.value)}
+        disabled={disabled}
+        onChange={(event: any) => props.onChange(event.target.value)}
+        style={styles.input(invalid !== undefined, disabled)}
+      />
+    )
+  } else {
+    control = (
+      <input
+        type={secret && !revealed ? 'password' : spec.kind === 'number' ? 'number' : 'text'}
+        min={spec.kind === 'number' ? (spec.min ?? 0) : undefined}
+        step={spec.kind === 'number' ? 1 : undefined}
+        autoComplete={secret ? 'new-password' : undefined}
+        spellCheck={false}
+        aria-label={props.label}
+        value={String(props.value)}
+        disabled={disabled}
+        aria-invalid={invalid !== undefined}
+        onChange={(event: any) => props.onChange(event.target.value)}
+        style={{
+          ...styles.input(invalid !== undefined, disabled),
+          ...(inline ? { width } : {}),
+          ...(secret ? { paddingRight: 36 } : {})
+        }}
+      />
+    )
+  }
+  if (inline) {
     return (
-      <div style={props.first ? styles.fieldFirst : styles.field}>
-        <span style={styles.label}>{props.label}</span>
-        <ModelControl
-          value={typeof props.value === 'string' ? props.value : ''}
-          disabled={disabled}
-          catalog={props.catalog}
-          pending={props.catalogPending === true}
-          t={props.t}
-          onChange={props.onChange}
-        />
-        <span style={styles.hint(invalid !== undefined)}>
-          {invalid ?? props.catalogError ?? props.hint}
+      <div style={props.first ? styles.rowInlineFirst : styles.rowInline}>
+        <span style={styles.rowText}>
+          <span style={styles.label}>{props.label}</span>
+          <span style={styles.hint(invalid !== undefined)}>
+            {invalid ?? props.catalogError ?? props.hint}
+          </span>
         </span>
+        <span style={styles.rowControl}>{control}</span>
       </div>
     )
   }
-  const secret = spec.secret === true
-  const control = (
-    <input
-      type={secret && !revealed ? 'password' : spec.kind === 'number' ? 'number' : 'text'}
-      min={spec.kind === 'number' ? (spec.min ?? 0) : undefined}
-      step={spec.kind === 'number' ? 1 : undefined}
-      autoComplete={secret ? 'new-password' : undefined}
-      spellCheck={false}
-      aria-label={props.label}
-      value={String(props.value)}
-      disabled={disabled}
-      aria-invalid={invalid !== undefined}
-      onChange={(event: any) => props.onChange(event.target.value)}
-      style={
-        secret
-          ? { ...styles.input(invalid !== undefined, disabled), paddingRight: 36 }
-          : styles.input(invalid !== undefined, disabled)
-      }
-    />
-  )
   return (
     <div style={props.first ? styles.fieldFirst : styles.field}>
       <span style={styles.label}>{props.label}</span>
-      {spec.kind === 'enum' ? (
-        <span style={{ display: 'flex' }}>
-          <EnumControl
-            spec={spec}
-            value={String(props.value)}
-            disabled={disabled}
-            t={props.t}
-            onChange={props.onChange}
-          />
-        </span>
-      ) : spec.kind === 'lines' ? (
-        <textarea
-          rows={4}
-          spellCheck={false}
-          aria-label={props.label}
-          value={String(props.value)}
-          disabled={disabled}
-          onChange={(event: any) => props.onChange(event.target.value)}
-          style={styles.input(invalid !== undefined, disabled)}
-        />
-      ) : secret ? (
+      {secret ? (
         <span style={styles.secretField}>
           {control}
           <button
@@ -249,7 +265,7 @@ export function FieldRow(props: FieldRowProps) {
       ) : (
         control
       )}
-      <span style={styles.hint(invalid !== undefined)}>{invalid ?? props.hint}</span>
+      <span style={styles.hint(invalid !== undefined)}>{invalid ?? props.catalogError ?? props.hint}</span>
     </div>
   )
 }

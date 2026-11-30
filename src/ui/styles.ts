@@ -102,6 +102,33 @@ export const styles = {
     gap: 16,
     padding: '12px 0'
   } as const,
+  rowInline: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 16,
+    padding: '12px 0',
+    borderTop: '1px solid var(--dsw-alias-border-l2)'
+  } as const,
+  rowInlineFirst: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 16,
+    padding: '12px 0'
+  } as const,
+  rowText: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4
+  } as const,
+  rowControl: {
+    flex: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    maxWidth: 280
+  } as const,
   label: {
     fontSize: 13,
     fontWeight: 500,
@@ -167,7 +194,7 @@ export const styles = {
   } as const,
   truncate: {
     display: 'inline-block',
-    maxWidth: 320,
+    maxWidth: 200,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',

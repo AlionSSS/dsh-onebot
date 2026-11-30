@@ -131,6 +131,37 @@ await test("connection fields follow the selected mode", () => {
   assert.equal(appliesToMode(advanced.find((field) => field.key === "requestTimeout"), "reverse-ws"), true)
 })
 
+await test("only short controls sit beside their label", () => {
+  const fields = groups.flatMap((group) => group.fields)
+  const beside = fields
+    .filter(
+      (field) =>
+        field.inline === true ||
+        field.kind === "enum" ||
+        field.kind === "number" ||
+        field.kind === "model"
+    )
+    .map((field) => field.key)
+  assert.deepEqual(beside, [
+    "transport",
+    "listenHost",
+    "listenPort",
+    "listenPath",
+    "heartbeatTimeout",
+    "commandPrefix",
+    "model",
+    "userAccessMode",
+    "groupAccessMode",
+    "reconnectInterval",
+    "requestTimeout"
+  ])
+  // A masked token or a list would be squeezed unusably into the right column.
+  assert.deepEqual(
+    fields.filter((field) => field.inline === true && (field.secret === true || field.kind === "lines")),
+    []
+  )
+})
+
 await test("only the token fields start masked", () => {
   const secret = groups
     .flatMap((group) => group.fields)
