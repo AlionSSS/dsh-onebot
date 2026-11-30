@@ -104,3 +104,29 @@ export interface OneBotConfig {
 
 export type OneBotEditableConfig = OneBotConfig
 export type OneBotConfigPatch = Partial<OneBotConfig>
+
+/** Where the transport stands right now; `idle` means a server mode is listening. */
+export type OneBotConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed"
+
+/** Live connection facts the settings page reads, never written back. */
+export interface OneBotTransportStatus {
+  readonly state: OneBotConnectionState
+  /** Unix milliseconds when the current connection opened; absent while not open. */
+  readonly connectedAt: number | undefined
+  /** Last transport-level failure, cleared once a connection opens again. */
+  readonly lastError: { readonly message: string; readonly at: number } | null
+}
+
+/** Everything the settings page displays; no configuration values travel back. */
+export interface OneBotStatus extends OneBotTransportStatus {
+  readonly transport: OneBotTransport
+  /** Bot account seen on the wire; absent until the first event or reverse handshake. */
+  readonly selfId: string | undefined
+  /** Group and private conversations currently held in memory. */
+  readonly sessions: number
+  /** Groups holding cached unaddressed messages for their next turn. */
+  readonly groupContextGroups: number
+  /** Cached unaddressed messages across those groups. */
+  readonly groupContextMessages: number
+  readonly version: string
+}

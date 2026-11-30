@@ -1,4 +1,5 @@
 import type { Context } from "@deepseek-ai/cordis"
+import { createRequire } from "node:module"
 import { credentialRef } from "@deepseek-ai/dsh-credentials"
 import {
   installModelSelection,
@@ -32,8 +33,13 @@ import { saveIncomingImages } from "./images"
 import { resolveModelSelection, type ModelSelection } from "./model-selection"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import { createOneBotTransport, type OneBotTransport } from "./transport"
-import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotTurn } from "./types"
+import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotStatus, OneBotTurn } from "./types"
 import { messageEventSeq } from "./volatile-context"
+
+/** Package version, read from the shipped package.json so the two can never drift. */
+const { version: packageVersion } = createRequire(import.meta.url)("../package.json") as {
+  version: string
+}
 
 declare module "@deepseek-ai/dsh-llm" {
   interface MessageSourceMap {
@@ -138,6 +144,8 @@ export class OneBotClient {
   private readonly sentMessageOrder: string[] = []
   // Unaddressed group messages, kept only in memory until the next group turn.
   private readonly groupContext = new Map<string, GroupContextEntry[]>()
+  /** Bot account seen on the wire; reverse handshakes and events both carry it. */
+  private selfId: string | undefined
   private stopped = true
 
   constructor(
@@ -173,6 +181,24 @@ export class OneBotClient {
     if (!this.stopped) this.transport.restart()
   }
 
+  /** Live facts for the settings page; reading it never changes state. */
+  status(): OneBotStatus {
+    const transport = this.transport.status()
+    let groupContextMessages = 0
+    for (const rows of this.groupContext.values()) groupContextMessages += rows.length
+    return {
+      transport: this.source().transport,
+      state: transport.state,
+      connectedAt: transport.connectedAt,
+      lastError: transport.lastError,
+      selfId: this.selfId,
+      sessions: this.sessions.size,
+      groupContextGroups: this.groupContext.size,
+      groupContextMessages,
+      version: packageVersion
+    }
+  }
+
   async stop(): Promise<void> {
     this.stopped = true
     for (const turn of this.activeTurns) this.closeTurn(turn)
@@ -202,6 +228,8 @@ export class OneBotClient {
     }
     const observed = structuredClone(event.raw)
     void this.notifyObserver((observer) => observer.onEvent?.(observed))
+    // Every wire event names the account it belongs to.
+    if ("self_id" in event && isId(event.self_id)) this.selfId = String(event.self_id)
     if (!isMessageEvent(event) || event.post_type !== "message") return
     const config = this.source()
     if (!replyAllowed(event, config)) return

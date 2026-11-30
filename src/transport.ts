@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import WebSocket, { WebSocketServer, type RawData } from 'ws'
-import type { OneBotConfig } from './types'
+import type { OneBotConfig, OneBotTransportStatus } from './types'
 import type { OneBotActionResponse } from './protocol'
 
 export interface OneBotTransport {
@@ -9,6 +9,7 @@ export interface OneBotTransport {
   restart(): void
   stop(): Promise<void>
   request(action: string, params: Record<string, unknown>, invalidated?: AbortSignal): Promise<OneBotActionResult | undefined>
+  status(): OneBotTransportStatus
 }
 
 interface OneBotActionResult {
@@ -64,6 +65,9 @@ export class OneBotTransportRuntime implements OneBotTransport {
   private nextEcho = 1
   private readonly pending = new Map<string, Pending>()
   private resetTail: Promise<void> = Promise.resolve()
+  private state: OneBotTransportStatus['state'] = 'idle'
+  private connectedAt: number | undefined
+  private lastError: OneBotTransportStatus['lastError'] = null
 
   constructor(
     private readonly source: () => OneBotConfig,
@@ -75,7 +79,24 @@ export class OneBotTransportRuntime implements OneBotTransport {
   start(): void {
     if (!this.stopped) return
     this.stopped = false
+    this.state = 'connecting'
     void this.open()
+  }
+
+  status(): OneBotTransportStatus {
+    return { state: this.state, connectedAt: this.connectedAt, lastError: this.lastError }
+  }
+
+  /** Remember a transport-level failure so the settings page can show the reason. */
+  private note(message: string): void {
+    this.lastError = { message, at: Date.now() }
+  }
+
+  /** Record a live connection; the next failure starts a fresh error story. */
+  private opened(): void {
+    this.state = 'open'
+    this.connectedAt = Date.now()
+    this.lastError = null
   }
 
   restart(): void {
@@ -163,12 +184,15 @@ export class OneBotTransportRuntime implements OneBotTransport {
 
   private async open(): Promise<void> {
     const generation = this.generation
+    this.state = 'connecting'
     try {
       const mode = this.source().transport
       if (mode === 'forward-ws') await this.openForward(generation)
       else await this.openServer(generation, mode)
     } catch (error) {
       if (!this.stopped && generation === this.generation) {
+        this.note(`transport failed: ${String(error)}`)
+        this.state = 'reconnecting'
         this.logger.warn(`onebot: transport failed: ${String(error)}`)
         this.scheduleReconnect()
       }
@@ -183,11 +207,19 @@ export class OneBotTransportRuntime implements OneBotTransport {
       maxPayload: MAX_EVENT_BYTES
     })
     this.socket = socket
+    socket.on('open', () => {
+      if (this.socket === socket) this.opened()
+    })
     socket.on('message', (data) => this.receive(data))
-    socket.on('error', (error) => this.logger.warn(`onebot: WebSocket error: ${error.message}`))
+    socket.on('error', (error) => {
+      this.note(`WebSocket error: ${error.message}`)
+      this.logger.warn(`onebot: WebSocket error: ${error.message}`)
+    })
     socket.on('close', () => {
       if (this.socket !== socket) return
       this.socket = undefined
+      this.connectedAt = undefined
+      this.state = 'reconnecting'
       this.failPending(new Error('onebot: API connection closed'))
       this.scheduleReconnect()
     })
@@ -250,24 +282,31 @@ export class OneBotTransportRuntime implements OneBotTransport {
       server.once('error', reject)
       server.listen(config.listenPort, config.listenHost, resolve)
     })
+    // Server modes are up before any peer arrives: listening is not connected.
+    this.state = 'idle'
   }
 
   private acceptReverse(socket: WebSocket, role: 'API' | 'Event' | 'Universal'): void {
     if (role === 'API' || role === 'Universal') {
       this.socket?.close()
       this.socket = socket
+      this.opened()
     }
     if (role === 'Event' || role === 'Universal') {
       this.eventSocket?.close()
       this.eventSocket = socket
     }
     socket.on('message', (data) => this.receive(data))
-    socket.on('error', (error) =>
+    socket.on('error', (error) => {
+      this.note(`reverse WebSocket error: ${error.message}`)
       this.logger.warn(`onebot: reverse WebSocket error: ${error.message}`)
-    )
+    })
     socket.on('close', () => {
       if (this.socket === socket) {
         this.socket = undefined
+        this.connectedAt = undefined
+        // The listener stays up, so the peer leaving returns us to "listening".
+        this.state = 'idle'
         this.failPending(new Error('onebot: API connection closed'))
       }
       if (this.eventSocket === socket) this.eventSocket = undefined
@@ -373,6 +412,8 @@ export class OneBotTransportRuntime implements OneBotTransport {
       return
     }
     this.heartbeatTimer = setTimeout(() => {
+      this.note(`heartbeat timed out after ${timeout}ms`)
+      this.state = 'reconnecting'
       this.logger.warn(`onebot: heartbeat timed out after ${timeout}ms`)
       if (this.source().transport === 'forward-ws') this.restart()
       else this.eventSocket?.close()
@@ -386,6 +427,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
       this.reconnectTimer !== undefined
     )
       return
+    this.state = 'reconnecting'
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
       void this.open()
@@ -408,6 +450,8 @@ export class OneBotTransportRuntime implements OneBotTransport {
     this.server = undefined
     if (server !== undefined) await new Promise<void>((resolve) => server.close(() => resolve()))
     this.failPending(new Error('onebot: transport restarted'))
+    this.connectedAt = undefined
+    this.state = reopen ? 'connecting' : 'closed'
     if (reopen && !this.stopped) await this.open()
   }
 

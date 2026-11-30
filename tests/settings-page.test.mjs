@@ -1,0 +1,108 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  CONNECTION_FIELDS,
+  Config,
+  changed,
+  connectionShape,
+  fieldOf,
+  formatValue,
+  groups,
+  isConnectionField,
+  parseValue,
+  reconnects
+} from "../lib/index.js"
+
+const config = (overrides = {}) => ({
+  transport: "forward-ws",
+  url: "ws://127.0.0.1:3001",
+  listenHost: "127.0.0.1",
+  listenPort: 3002,
+  listenPath: "/onebot",
+  accessTokenRef: "ONEBOT_ACCESS_TOKEN",
+  webhookSecretRef: "ONEBOT_WEBHOOK_SECRET",
+  reconnectInterval: 5000,
+  requestTimeout: 30000,
+  heartbeatTimeout: 120000,
+  commandPrefix: "",
+  modelProvider: "",
+  model: "",
+  respondToPrivate: true,
+  respondToGroup: true,
+  quoteReplies: true,
+  groupMentionOnly: true,
+  groupContextEnabled: true,
+  imageHosts: [],
+  groupKeywords: [],
+  userAccessMode: "disabled",
+  userIds: [],
+  groupAccessMode: "disabled",
+  groupIds: [],
+  ...overrides
+})
+
+await test("the page covers every configuration field, and nothing else", () => {
+  const shown = groups.flatMap((group) => group.fields.map((field) => field.key)).sort()
+  const declared = Object.keys(Config.dict).sort()
+  assert.deepEqual(shown, declared)
+})
+
+await test("only connection fields rebuild the transport", () => {
+  const connectionGroup = groups.find((group) => group.id === "connection")
+  assert.deepEqual(
+    connectionGroup.fields.map((field) => field.key),
+    [...CONNECTION_FIELDS],
+    "the connection group is exactly what the host rebuilds on"
+  )
+  const previous = connectionShape(config())
+  assert.equal(reconnects(previous, connectionShape(config({ requestTimeout: 1 }))), false)
+  assert.equal(reconnects(previous, connectionShape(config({ respondToGroup: false }))), false)
+  assert.equal(reconnects(previous, connectionShape(config({ url: "ws://127.0.0.1:4000" }))), true)
+  assert.equal(reconnects(previous, connectionShape(config({ transport: "http" }))), true)
+  assert.equal(reconnects(previous, connectionShape(config({ heartbeatTimeout: 0 }))), true)
+  assert.equal(isConnectionField("model"), false)
+  assert.equal(isConnectionField("listenPort"), true)
+})
+
+await test("text may be blank unless the field is required", () => {
+  assert.equal(parseValue(fieldOf("commandPrefix"), ""), "")
+  assert.equal(parseValue(fieldOf("model"), ""), "")
+  assert.equal(parseValue(fieldOf("url"), ""), undefined)
+  assert.equal(parseValue(fieldOf("url"), "   "), undefined)
+  assert.equal(parseValue(fieldOf("url"), "ws://127.0.0.1:3001"), "ws://127.0.0.1:3001")
+})
+
+await test("numbers must be integers inside their range", () => {
+  assert.equal(parseValue(fieldOf("listenPort"), "3002"), 3002)
+  assert.equal(parseValue(fieldOf("listenPort"), "0"), undefined)
+  assert.equal(parseValue(fieldOf("listenPort"), "65536"), undefined)
+  assert.equal(parseValue(fieldOf("listenPort"), "3002.5"), undefined)
+  assert.equal(parseValue(fieldOf("heartbeatTimeout"), "0"), 0)
+  assert.equal(parseValue(fieldOf("requestTimeout"), "0"), undefined)
+})
+
+await test("line fields trim, drop blanks and deduplicate", () => {
+  assert.deepEqual(parseValue(fieldOf("groupKeywords"), " 小忆 \n\n 小忆 \nbot "), ["小忆", "bot"])
+  assert.deepEqual(parseValue(fieldOf("imageHosts"), ""), [])
+})
+
+await test("enum fields accept only their own ids", () => {
+  assert.equal(parseValue(fieldOf("transport"), "reverse-ws"), "reverse-ws")
+  assert.equal(parseValue(fieldOf("transport"), "websocket"), undefined)
+  assert.equal(parseValue(fieldOf("groupAccessMode"), "allowlist"), "allowlist")
+})
+
+await test("dirtiness compares parsed values, not raw text", () => {
+  assert.equal(changed(fieldOf("groupKeywords"), "a\nb", ["a", "b"]), false)
+  assert.equal(changed(fieldOf("groupKeywords"), "a", ["a", "b"]), true)
+  assert.equal(changed(fieldOf("requestTimeout"), "30000", 30000), false)
+  assert.equal(changed(fieldOf("respondToGroup"), false, true), true)
+  assert.equal(changed(fieldOf("transport"), "http", "forward-ws"), true)
+})
+
+await test("values render back into their editable text", () => {
+  assert.equal(formatValue(fieldOf("groupKeywords"), ["a", "b"]), "a\nb")
+  assert.equal(formatValue(fieldOf("groupKeywords"), undefined), "")
+  assert.equal(formatValue(fieldOf("respondToGroup"), true), true)
+  assert.equal(formatValue(fieldOf("listenPort"), 3002), "3002")
+})

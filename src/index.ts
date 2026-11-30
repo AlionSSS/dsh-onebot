@@ -1,7 +1,10 @@
-import type { Context, Volatile } from "@deepseek-ai/cordis"
-import { Config } from "./config"
-import { registerOneBotConfigGateway } from "./gateway"
+import { CONNECTION_FIELDS, connectionShape, reconnects } from "./connection-fields"
+import { registerOneBotStatusGateway } from "./gateway"
 import { OneBotClient } from "./onebot"
+import { Config } from "./config"
+import type { Context, Volatile } from "@deepseek-ai/cordis"
+import type {} from "@deepseek-ai/cordis-plugin-loader"
+import type {} from "@deepseek-ai/dsh-settings"
 import type { OneBotConfig } from "./types"
 
 export const name = "onebot"
@@ -13,21 +16,38 @@ export const inject = [
   "tools",
   "webServer"
 ]
-export { Config }
+export { Config, CONNECTION_FIELDS }
 export type {
   OneBotAccessMode,
   OneBotConfig,
   OneBotConfigPatch,
   OneBotEditableConfig,
+  OneBotConnectionState,
   OneBotId,
   OneBotInteraction,
   OneBotObserver,
   OneBotSegment,
   OneBotSendConfirmation,
+  OneBotStatus,
   OneBotTransport,
+  OneBotTransportStatus,
   OneBotTurn
 } from "./types"
-export { registerOneBotConfigGateway } from "./gateway"
+export { connectionShape, reconnects } from "./connection-fields"
+export {
+  changed,
+  fieldOf,
+  formatValue,
+  groups,
+  isConnectionField,
+  optionKey,
+  parseValue,
+  type FieldKind,
+  type FieldSpec,
+  type GroupId,
+  type GroupSpec
+} from "./field-schema"
+export { registerOneBotStatusGateway } from "./gateway"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./images"
 export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {
@@ -53,11 +73,17 @@ export { messageEventSeq, type LoggedSessionEvent } from "./volatile-context"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())
-  ctx.on("loader/volatile-update", () => client.restart())
+  let connection = connectionShape(config.get())
+  ctx.on("loader/volatile-update", () => {
+    const next = connectionShape(config.get())
+    const rebuild = reconnects(connection, next)
+    connection = next
+    if (rebuild) client.restart()
+  })
   ctx.inject(["settings"], (sctx) =>
     sctx.effect(() => sctx.settings.configure({ auto: false }, ctx.fiber))
   )
-  registerOneBotConfigGateway(ctx, { source: () => config.get() })
+  registerOneBotStatusGateway(ctx, () => client.status())
   ctx.effect(() => {
     client.start()
     return () => client.stop()

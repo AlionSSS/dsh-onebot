@@ -145,17 +145,26 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(response.status, 200)
     return response.json()
   }
-  assert.equal((await post("get")).value.config.url, `ws://127.0.0.1:${upstream.address().port}`)
+  const first = (await post("status")).value
+  assert.equal(first.transport, "forward-ws")
+  assert.equal(first.state, "open")
+  assert.equal(first.sessions, 0)
+  assert.equal(typeof first.version, "string")
   const fiber = entry.fiber
-  const reconnected = once(replacement, "connection")
-  const updated = await post("set", {
-    patch: { url: `ws://127.0.0.1:${replacement.address().port}`, requestTimeout: 500 }
+  // A field the transport reads per message must not drop the live link.
+  let dropped = false
+  upstream.once("connection", () => {
+    dropped = true
   })
-  assert.equal(updated.ok, true)
-  // New switches default on for existing profiles that never stored them.
-  assert.equal(updated.value.config.groupContextEnabled, true)
-  assert.equal(updated.value.config.url, `ws://127.0.0.1:${replacement.address().port}`)
+  await ctx.settings.update("custom-onebot", { requestTimeout: 500 })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(dropped, false, "a per-message field must not rebuild the connection")
   assert.equal(entry.fiber, fiber, "volatile edit must not remount the plugin")
+  // A connection field does: the transport is rebuilt against the new URL.
+  const reconnected = once(replacement, "connection")
+  await ctx.settings.update("custom-onebot", {
+    url: `ws://127.0.0.1:${replacement.address().port}`
+  })
   const [newSocket] = await reconnected
   const sendFrame = (frame) => newSocket.send(JSON.stringify(frame))
   const nextReply = async (messageId) => {
