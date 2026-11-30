@@ -2,6 +2,23 @@
 
 const border = '1px solid var(--dsw-alias-border-l2)'
 
+/**
+ * The shell's own control surface: a filled 36px block with no border, as used
+ * by every select in DSH's settings pages. Controls beside a label use this so
+ * they read as one family; free-text fields keep the bordered input below.
+ */
+const controlFill = {
+  boxSizing: 'border-box',
+  height: 36,
+  border: 'none',
+  borderRadius: 'var(--dsw-radius-md)',
+  background: 'var(--dsw-alias-bg-module-platform)',
+  color: 'var(--dsw-alias-label-primary)',
+  font: 'inherit',
+  fontSize: 13,
+  lineHeight: '22px'
+} as const
+
 export const styles = {
   page: {
     display: 'flex',
@@ -41,7 +58,7 @@ export const styles = {
   card: {
     border,
     borderRadius: 12,
-    background: 'var(--dsw-alias-bg-layer-3)',
+    background: 'var(--dsw-alias-bg-layer-1)',
     overflow: 'hidden'
   } as const,
   groupHeader: {
@@ -129,6 +146,24 @@ export const styles = {
     justifyContent: 'flex-end',
     maxWidth: 280
   } as const,
+  menuTrigger: {
+    ...controlFill,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 12,
+    maxWidth: 280,
+    padding: '0 14px',
+    cursor: 'pointer'
+  } as const,
+  controlInput: (width: number, invalid: boolean, disabled: boolean) =>
+    ({
+      ...controlFill,
+      width,
+      padding: '0 12px',
+      border: invalid ? '1px solid var(--dsw-alias-label-error)' : 'none',
+      cursor: disabled ? 'default' : 'text',
+      opacity: disabled ? 0.6 : 1
+    }) as const,
   label: {
     fontSize: 13,
     fontWeight: 500,

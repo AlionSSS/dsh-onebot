@@ -25,6 +25,47 @@ export interface FieldRowProps {
   readonly catalogError?: string
 }
 
+/**
+ * Menu trigger styled as the shell's own select: a filled 36px block with no
+ * border. Hover is tracked here because the page has no stylesheet to hang a
+ * `:hover` rule on.
+ */
+function MenuTrigger(props: {
+  open: boolean
+  disabled: boolean
+  onClick: () => void
+  children: any
+}) {
+  const [hover, setHover] = React.useState(false)
+  const active = hover && !props.disabled
+  return (
+    <button
+      type="button"
+      disabled={props.disabled}
+      aria-haspopup="menu"
+      aria-expanded={props.open}
+      onClick={props.onClick}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        ...styles.menuTrigger,
+        background: active
+          ? 'var(--dsw-alias-interactive-bg-hover)'
+          : 'var(--dsw-alias-bg-module-platform)',
+        opacity: props.disabled ? 0.6 : 1,
+        cursor: props.disabled ? 'default' : 'pointer'
+      }}
+    >
+      <span style={styles.truncate}>{props.children}</span>
+      <span
+        style={{ display: 'inline-flex', transform: props.open ? 'rotate(180deg)' : 'none' }}
+      >
+        <ui.IconChevronDownOutlineRegular />
+      </span>
+    </button>
+  )
+}
+
 function EnumControl(props: {
   spec: FieldSpec
   value: string
@@ -47,18 +88,13 @@ function EnumControl(props: {
       align="start"
       portal
       anchor={
-        <ui.Button
-          variant="toolbar"
+        <MenuTrigger
+          open={open}
           disabled={props.disabled}
-          aria-haspopup="menu"
-          aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
           {props.t(optionKey(props.value))}
-          <span style={{ display: 'inline-flex', marginLeft: 6, transform: open ? 'rotate(180deg)' : 'none' }}>
-            <ui.IconChevronDownOutlineRegular />
-          </span>
-        </ui.Button>
+        </MenuTrigger>
       }
     />
   )
@@ -132,20 +168,13 @@ function ModelControl(props: {
       align="start"
       portal
       anchor={
-        <ui.Button
-          variant="toolbar"
+        <MenuTrigger
+          open={open}
           disabled={props.disabled || props.pending}
-          aria-haspopup="menu"
-          aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          <span style={styles.truncate}>{props.pending ? props.t('modelLoading') : current}</span>
-          <span
-            style={{ display: 'inline-flex', marginLeft: 6, transform: open ? 'rotate(180deg)' : 'none' }}
-          >
-            <ui.IconChevronDownOutlineRegular />
-          </span>
-        </ui.Button>
+          {props.pending ? props.t('modelLoading') : current}
+        </MenuTrigger>
       }
     />
   )
@@ -224,11 +253,14 @@ export function FieldRow(props: FieldRowProps) {
         disabled={disabled}
         aria-invalid={invalid !== undefined}
         onChange={(event: any) => props.onChange(event.target.value)}
-        style={{
-          ...styles.input(invalid !== undefined, disabled),
-          ...(inline ? { width } : {}),
-          ...(secret ? { paddingRight: 36 } : {})
-        }}
+        style={
+          inline
+            ? styles.controlInput(width, invalid !== undefined, disabled)
+            : {
+                ...styles.input(invalid !== undefined, disabled),
+                ...(secret ? { paddingRight: 36 } : {})
+              }
+        }
       />
     )
   }
