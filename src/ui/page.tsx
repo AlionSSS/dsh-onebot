@@ -272,9 +272,6 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                 </button>
                 {open ? (
                   <div style={styles.groupBody}>
-                    {group.id === 'connection' ? (
-                      <p style={{ ...styles.hint(false), paddingTop: 8 }}>{t('modeNote')}</p>
-                    ) : null}
                     {group.fields.map((spec, index) => (
                       <FieldRow
                         key={spec.key}
