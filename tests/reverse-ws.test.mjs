@@ -15,7 +15,6 @@ const config = (port) => ({
   listenPath: "/ws",
   accessToken: "",
   reverseAccessToken: TOKEN,
-  webhookSecret: "",
   reconnectInterval: 50,
   requestTimeout: 2000,
   heartbeatTimeout: 0
@@ -24,7 +23,6 @@ const config = (port) => ({
 const resolvers = {
   accessToken: async () => undefined,
   reverseAccessToken: async () => TOKEN,
-  webhookSecret: async () => undefined
 }
 
 async function freePort() {

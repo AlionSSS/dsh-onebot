@@ -4,7 +4,7 @@ import { CONNECTION_FIELDS } from './connection-fields'
 export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum'
 
 /** Connection modes the transport implements. */
-export type TransportMode = 'forward-ws' | 'reverse-ws' | 'http'
+export type TransportMode = 'forward-ws' | 'reverse-ws'
 
 export type GroupId = 'connection' | 'reply' | 'access' | 'advanced'
 
@@ -32,14 +32,13 @@ export interface GroupSpec {
   readonly fields: readonly FieldSpec[]
 }
 
-const transportOptions = ['forward-ws', 'reverse-ws', 'http'] as const
+const transportOptions = ['forward-ws', 'reverse-ws'] as const
 const accessOptions = ['disabled', 'allowlist', 'blocklist'] as const
 
 /** Translation key for one enum id. */
 const optionKeys: Readonly<Record<string, string>> = {
   'forward-ws': 'transportForwardWs',
   'reverse-ws': 'transportReverseWs',
-  http: 'transportHttp',
   disabled: 'accessDisabled',
   allowlist: 'accessAllowlist',
   blocklist: 'accessBlocklist'
@@ -56,13 +55,12 @@ export const groups: readonly GroupSpec[] = [
     id: 'connection',
     fields: [
       { key: 'transport', kind: 'enum', options: transportOptions },
-      { key: 'url', kind: 'text', required: true, modes: ['forward-ws', 'http'] },
-      { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
-      { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws', 'http'] },
-      { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
-      { key: 'accessToken', kind: 'text', secret: true, modes: ['forward-ws', 'http'] },
+      { key: 'url', kind: 'text', required: true, modes: ['forward-ws'] },
+      { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws'] },
+      { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws'] },
+      { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws'] },
+      { key: 'accessToken', kind: 'text', secret: true, modes: ['forward-ws'] },
       { key: 'reverseAccessToken', kind: 'text', secret: true, modes: ['reverse-ws'] },
-      { key: 'webhookSecret', kind: 'text', secret: true, modes: ['http'] },
       { key: 'heartbeatTimeout', kind: 'number', min: 0 }
     ]
   },
@@ -119,15 +117,12 @@ export function appliesToMode(field: FieldSpec, mode: TransportMode): boolean {
 }
 
 /**
- * Whether the outbound address uses the scheme its mode can dial:
- * forward WebSocket needs `ws(s)://`, the HTTP API needs `http(s)://`.
+ * Whether the outbound address is a WebSocket URL the forward transport can dial.
  */
-export function urlSchemeOk(value: string, mode: TransportMode): boolean {
+export function urlSchemeOk(value: string): boolean {
   try {
     const { protocol } = new URL(value)
-    return mode === 'http'
-      ? protocol === 'http:' || protocol === 'https:'
-      : protocol === 'ws:' || protocol === 'wss:'
+    return protocol === 'ws:' || protocol === 'wss:'
   } catch {
     return false
   }

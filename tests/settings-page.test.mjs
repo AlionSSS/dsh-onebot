@@ -23,7 +23,6 @@ const config = (overrides = {}) => ({
   listenPath: "/onebot",
   accessToken: "ONEBOT_ACCESS_TOKEN",
   reverseAccessToken: "reverse-secret",
-  webhookSecret: "",
   reconnectInterval: 5000,
   requestTimeout: 30000,
   heartbeatTimeout: 120000,
@@ -61,7 +60,7 @@ await test("only connection fields rebuild the transport", () => {
   assert.equal(reconnects(previous, connectionShape(config({ requestTimeout: 1 }))), false)
   assert.equal(reconnects(previous, connectionShape(config({ respondToGroup: false }))), false)
   assert.equal(reconnects(previous, connectionShape(config({ url: "ws://127.0.0.1:4000" }))), true)
-  assert.equal(reconnects(previous, connectionShape(config({ transport: "http" }))), true)
+  assert.equal(reconnects(previous, connectionShape(config({ transport: "reverse-ws" }))), true)
   assert.equal(reconnects(previous, connectionShape(config({ heartbeatTimeout: 0 }))), true)
   assert.equal(isConnectionField("model"), false)
   assert.equal(isConnectionField("listenPort"), true)
@@ -87,19 +86,9 @@ await test("connection fields follow the selected mode", () => {
     "reverseAccessToken",
     "heartbeatTimeout"
   ])
-  assert.deepEqual(shown("http"), [
-    "transport",
-    "url",
-    "listenHost",
-    "listenPort",
-    "listenPath",
-    "accessToken",
-    "webhookSecret",
-    "heartbeatTimeout"
-  ])
   const advanced = groups.find((group) => group.id === "advanced").fields
-  assert.equal(appliesToMode(advanced.find((field) => field.key === "reconnectInterval"), "http"), false)
-  assert.equal(appliesToMode(advanced.find((field) => field.key === "requestTimeout"), "http"), true)
+  assert.equal(appliesToMode(advanced.find((field) => field.key === "reconnectInterval"), "reverse-ws"), false)
+  assert.equal(appliesToMode(advanced.find((field) => field.key === "requestTimeout"), "reverse-ws"), true)
 })
 
 await test("only the token fields start masked", () => {
@@ -107,17 +96,14 @@ await test("only the token fields start masked", () => {
     .flatMap((group) => group.fields)
     .filter((field) => field.secret === true)
     .map((field) => field.key)
-  assert.deepEqual(secret, ["accessToken", "reverseAccessToken", "webhookSecret"])
+  assert.deepEqual(secret, ["accessToken", "reverseAccessToken"])
 })
 
-await test("the outbound URL must match the mode", () => {
-  assert.equal(urlSchemeOk("ws://127.0.0.1:3001", "forward-ws"), true)
-  assert.equal(urlSchemeOk("wss://example.test/ws", "forward-ws"), true)
-  assert.equal(urlSchemeOk("http://127.0.0.1:3000/", "forward-ws"), false)
-  assert.equal(urlSchemeOk("http://127.0.0.1:3000/", "http"), true)
-  assert.equal(urlSchemeOk("https://example.test/", "http"), true)
-  assert.equal(urlSchemeOk("ws://127.0.0.1:3000", "http"), false)
-  assert.equal(urlSchemeOk("not a url", "http"), false)
+await test("the outbound URL must be a WebSocket address", () => {
+  assert.equal(urlSchemeOk("ws://127.0.0.1:3001"), true)
+  assert.equal(urlSchemeOk("wss://example.test/ws"), true)
+  assert.equal(urlSchemeOk("http://127.0.0.1:3000/"), false)
+  assert.equal(urlSchemeOk("not a url"), false)
 })
 
 await test("text may be blank unless the field is required", () => {
@@ -145,6 +131,7 @@ await test("line fields trim, drop blanks and deduplicate", () => {
 await test("enum fields accept only their own ids", () => {
   assert.equal(parseValue(fieldOf("transport"), "reverse-ws"), "reverse-ws")
   assert.equal(parseValue(fieldOf("transport"), "websocket"), undefined)
+  assert.equal(parseValue(fieldOf("transport"), "http"), undefined)
   assert.equal(parseValue(fieldOf("groupAccessMode"), "allowlist"), "allowlist")
 })
 
@@ -153,7 +140,7 @@ await test("dirtiness compares parsed values, not raw text", () => {
   assert.equal(changed(fieldOf("groupKeywords"), "a", ["a", "b"]), true)
   assert.equal(changed(fieldOf("requestTimeout"), "30000", 30000), false)
   assert.equal(changed(fieldOf("respondToGroup"), false, true), true)
-  assert.equal(changed(fieldOf("transport"), "http", "forward-ws"), true)
+  assert.equal(changed(fieldOf("transport"), "reverse-ws", "forward-ws"), true)
 })
 
 await test("values render back into their editable text", () => {

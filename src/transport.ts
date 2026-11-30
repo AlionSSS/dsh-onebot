@@ -1,5 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import WebSocket, { WebSocketServer, type RawData } from 'ws'
 import type { OneBotConfig, OneBotTransportStatus } from './types'
@@ -19,11 +18,10 @@ interface OneBotActionResult {
 }
 
 export interface CredentialResolvers {
-  /** Outbound token for forward WebSocket and the HTTP API. */
+  /** Outbound token for the forward WebSocket handshake. */
   accessToken(): Promise<string | undefined>
   /** Inbound token the reverse WebSocket peer must present. */
   reverseAccessToken(): Promise<string | undefined>
-  webhookSecret(): Promise<string | undefined>
 }
 
 interface Logger {
@@ -132,28 +130,6 @@ export class OneBotTransportRuntime implements OneBotTransport {
   async request(action: string, params: Record<string, unknown>, invalidated?: AbortSignal): Promise<OneBotActionResult | undefined> {
     if (invalidated?.aborted) return
     const config = this.source()
-    if (config.transport === 'http') {
-      const token = await this.credentials.accessToken()
-      if (invalidated?.aborted) return
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), config.requestTimeout)
-      try {
-        const base = config.url.endsWith('/') ? config.url : `${config.url}/`
-        const response = await fetch(new URL(encodeURIComponent(action), base), {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(token === undefined ? {} : { authorization: `Bearer ${token}` })
-          },
-          body: JSON.stringify(params),
-          signal: controller.signal
-        })
-        if (!response.ok) throw new Error(`onebot: HTTP API failed (${response.status})`)
-        return this.actionResult(await response.json())
-      } finally {
-        clearTimeout(timer)
-      }
-    }
     const socket = this.socket
     if (socket === undefined || socket.readyState !== WebSocket.OPEN)
       throw new Error('onebot: API connection is not open')
@@ -206,7 +182,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
     try {
       const mode = this.source().transport
       if (mode === 'forward-ws') await this.openForward(generation)
-      else await this.openServer(generation, mode)
+      else await this.openServer(generation)
     } catch (error) {
       if (!this.stopped && generation === this.generation) {
         this.note(`transport failed: ${String(error)}`)
@@ -243,62 +219,49 @@ export class OneBotTransportRuntime implements OneBotTransport {
     })
   }
 
-  private async openServer(generation: number, mode: 'reverse-ws' | 'http'): Promise<void> {
+  private async openServer(generation: number): Promise<void> {
     const config = this.source()
-    const [token, secret] = await Promise.all([
-      this.credentials.reverseAccessToken(),
-      this.credentials.webhookSecret()
-    ])
-    if (!isLoopbackHost(config.listenHost)) {
-      if (mode === 'reverse-ws' && token === undefined) {
-        throw new Error(
-          'onebot: access token is required when reverse WebSocket listens beyond loopback'
-        )
-      }
-      if (mode === 'http' && secret === undefined) {
-        throw new Error('onebot: webhook secret is required when HTTP listens beyond loopback')
-      }
+    const token = await this.credentials.reverseAccessToken()
+    if (!isLoopbackHost(config.listenHost) && token === undefined) {
+      throw new Error(
+        'onebot: access token is required when reverse WebSocket listens beyond loopback'
+      )
     }
     if (this.stopped || generation !== this.generation) return
     const path = normalizedPath(config.listenPath)
-    const server = createServer((request, response) => {
-      if (mode === 'http') void this.webhook(request, response, path, secret)
-      else {
-        response.statusCode = 404
-        response.end()
-      }
+    const server = createServer((_request, response) => {
+      response.statusCode = 404
+      response.end()
     })
     this.server = server
-    if (mode === 'reverse-ws') {
-      const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_EVENT_BYTES })
-      this.wsServer = wsServer
-      server.on('upgrade', (request, socket, head) => {
-        if (new URL(request.url ?? '/', 'http://localhost').pathname !== path) {
-          this.rejectUpgrade(socket, 404, `reverse WebSocket rejected: path must be ${path}`)
-          return
-        }
-        if (!this.authorized(request, token)) {
-          this.rejectUpgrade(socket, 401, 'reverse WebSocket rejected: access token mismatch')
-          return
-        }
-        // OneBot v11 asks for X-Client-Role/X-Self-ID, but clients exist that
-        // send neither: a missing role means one Universal socket, a missing
-        // self id is filled in from the first event.
-        const role = roleOf(request.headers['x-client-role'])
-        if (role === undefined) {
-          this.rejectUpgrade(socket, 400, 'reverse WebSocket rejected: invalid X-Client-Role')
-          return
-        }
-        wsServer.handleUpgrade(request, socket, head, (webSocket) =>
-          this.acceptReverse(webSocket, role)
-        )
-      })
-    }
+    const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_EVENT_BYTES })
+    this.wsServer = wsServer
+    server.on('upgrade', (request, socket, head) => {
+      if (new URL(request.url ?? '/', 'http://localhost').pathname !== path) {
+        this.rejectUpgrade(socket, 404, `reverse WebSocket rejected: path must be ${path}`)
+        return
+      }
+      if (!this.authorized(request, token)) {
+        this.rejectUpgrade(socket, 401, 'reverse WebSocket rejected: access token mismatch')
+        return
+      }
+      // OneBot v11 asks for X-Client-Role/X-Self-ID, but clients exist that
+      // send neither: a missing role means one Universal socket, a missing
+      // self id is filled in from the first event.
+      const role = roleOf(request.headers['x-client-role'])
+      if (role === undefined) {
+        this.rejectUpgrade(socket, 400, 'reverse WebSocket rejected: invalid X-Client-Role')
+        return
+      }
+      wsServer.handleUpgrade(request, socket, head, (webSocket) =>
+        this.acceptReverse(webSocket, role)
+      )
+    })
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(config.listenPort, config.listenHost, resolve)
     })
-    // Server modes are up before any peer arrives: listening is not connected.
+    // The listener is up before any peer arrives: listening is not connected.
     this.state = 'idle'
   }
 
@@ -354,61 +317,6 @@ export class OneBotTransportRuntime implements OneBotTransport {
       }
     )
     return candidates.some((value) => value === token)
-  }
-
-  private async webhook(
-    request: IncomingMessage,
-    response: ServerResponse,
-    path: string,
-    secret: string | undefined
-  ): Promise<void> {
-    try {
-      if (
-        request.method !== 'POST' ||
-        new URL(request.url ?? '/', 'http://localhost').pathname !== path
-      ) {
-        response.statusCode = 404
-        response.end()
-        return
-      }
-      const chunks: Buffer[] = []
-      let length = 0
-      for await (const chunk of request) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        length += buffer.length
-        if (length > 1024 * 1024) throw new Error('onebot: webhook body is too large')
-        chunks.push(buffer)
-      }
-      const body = Buffer.concat(chunks)
-      if (secret !== undefined) {
-        const actual = request.headers['x-signature']
-        const expected = `sha1=${createHmac('sha1', secret).update(body).digest('hex')}`
-        if (
-          typeof actual !== 'string' ||
-          actual.length !== expected.length ||
-          !timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
-        ) {
-          response.statusCode = 401
-          response.end()
-          return
-        }
-      }
-      const value: unknown = JSON.parse(body.toString())
-      const selfId = (value as { self_id?: unknown })?.self_id
-      const headerId = request.headers['x-self-id']
-      if (headerId !== undefined && String(selfId) !== headerId) {
-        response.statusCode = 400
-        response.end()
-        return
-      }
-      this.observeEvent(value)
-      response.statusCode = 204
-      response.end()
-    } catch (error) {
-      this.logger.warn(`onebot: webhook rejected: ${String(error)}`)
-      if (!response.headersSent) response.statusCode = 400
-      response.end()
-    }
   }
 
   private receive(data: RawData): void {

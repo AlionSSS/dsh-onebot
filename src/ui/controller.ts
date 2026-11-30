@@ -10,7 +10,7 @@ export interface SettingsView {
 
 /** One live connection fact, as the host reports it. */
 export interface StatusView {
-  readonly transport: 'forward-ws' | 'reverse-ws' | 'http'
+  readonly transport: 'forward-ws' | 'reverse-ws'
   readonly state: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed'
   readonly connectedAt: number | undefined
   readonly lastError: { readonly message: string; readonly at: number } | null

@@ -156,8 +156,7 @@ export class OneBotClient {
       (value) => this.receive(value),
       {
         accessToken: async () => source().accessToken.trim() || undefined,
-        reverseAccessToken: async () => source().reverseAccessToken.trim() || undefined,
-        webhookSecret: async () => source().webhookSecret.trim() || undefined
+        reverseAccessToken: async () => source().reverseAccessToken.trim() || undefined
       },
       ctx.logger
     )

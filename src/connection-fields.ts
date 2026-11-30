@@ -16,7 +16,6 @@ export const CONNECTION_FIELDS = [
   "listenPath",
   "accessToken",
   "reverseAccessToken",
-  "webhookSecret",
   "heartbeatTimeout"
 ] as const
 

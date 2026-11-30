@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools"
 
-export type OneBotTransport = "forward-ws" | "reverse-ws" | "http"
+export type OneBotTransport = "forward-ws" | "reverse-ws"
 export type OneBotAccessMode = "disabled" | "allowlist" | "blocklist"
 
 export type OneBotId = string | number
@@ -72,7 +72,6 @@ export interface OneBotConfig {
   listenPath: string
   accessToken: string
   reverseAccessToken: string
-  webhookSecret: string
   reconnectInterval: number
   requestTimeout: number
   heartbeatTimeout: number

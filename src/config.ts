@@ -5,34 +5,30 @@ import type { OneBotConfig } from "./types"
 export const Config: z<Volatile<OneBotConfig>> = z
   .object({
     transport: z
-      .union(["forward-ws", "reverse-ws", "http"])
+      .union(["forward-ws", "reverse-ws"])
       .default("forward-ws")
       .description("传输模式"),
     url: z
       .string()
       .default("ws://127.0.0.1:3001")
-      .description("正向 WebSocket 地址或 HTTP API 基础地址"),
+      .description("正向 WebSocket 地址"),
     listenHost: z
       .string()
       .default("127.0.0.1")
-      .description("反向 WebSocket 或 HTTP webhook 监听地址"),
+      .description("反向 WebSocket 监听地址"),
     listenPort: z.number().default(3002).min(1).max(65535).step(1).description("监听端口"),
     listenPath: z
       .string()
       .default("/onebot")
-      .description("反向 WebSocket 或 HTTP webhook 监听路径"),
+      .description("反向 WebSocket 监听路径"),
     accessToken: z
       .string()
       .default("")
-      .description("正向 WebSocket 与 HTTP API 的出站令牌；留空表示不发送 Authorization"),
+      .description("正向 WebSocket 的出站令牌；留空表示不发送 Authorization"),
     reverseAccessToken: z
       .string()
       .default("")
       .description("反向 WebSocket 的入站令牌，须与 OneBot 客户端填写的 Token 一致；留空表示不校验"),
-    webhookSecret: z
-      .string()
-      .default("")
-      .description("HTTP webhook 签名密钥；留空表示不校验 X-Signature"),
     reconnectInterval: z.number().default(5000).min(0).step(1).description("断线重连间隔（毫秒）"),
     requestTimeout: z
       .number()
