@@ -101,6 +101,14 @@ await test("connection fields follow the selected mode", () => {
   assert.equal(appliesToMode(advanced.find((field) => field.key === "requestTimeout"), "http"), true)
 })
 
+await test("only the token fields start masked", () => {
+  const secret = groups
+    .flatMap((group) => group.fields)
+    .filter((field) => field.secret === true)
+    .map((field) => field.key)
+  assert.deepEqual(secret, ["accessToken", "reverseAccessToken", "webhookSecret"])
+})
+
 await test("text may be blank unless the field is required", () => {
   assert.equal(parseValue(fieldOf("commandPrefix"), ""), "")
   assert.equal(parseValue(fieldOf("model"), ""), "")

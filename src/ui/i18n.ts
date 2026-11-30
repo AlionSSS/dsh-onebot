@@ -26,6 +26,8 @@ export const zh = {
   reverseAccessTokenHint: '填 OneBot 客户端里配置的 Token，连接时必须一致；留空表示不校验。',
   webhookSecret: 'Webhook 签名密钥',
   webhookSecretHint: '直接填签名密钥，会明文保存在 profile 补丁里；留空表示不校验 X-Signature。',
+  showSecret: '显示明文',
+  hideSecret: '隐藏明文',
   heartbeatTimeout: '心跳超时（毫秒）',
   heartbeatTimeoutHint: '超过这个时间没有心跳就判定连接不可用；0 表示不检测。',
 
@@ -139,6 +141,8 @@ export const en: Record<keyof typeof zh, string> = {
   reverseAccessTokenHint: 'The Token configured in the OneBot client; the handshake must match it. Empty disables the check.',
   webhookSecret: 'Webhook signing secret',
   webhookSecretHint: 'The secret itself, stored in plain text in the profile patch; empty disables X-Signature checks.',
+  showSecret: 'Show value',
+  hideSecret: 'Hide value',
   heartbeatTimeout: 'Heartbeat timeout (ms)',
   heartbeatTimeoutHint: 'Treat the connection as unavailable after this long without a heartbeat; 0 disables the check.',
 

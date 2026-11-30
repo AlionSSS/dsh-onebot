@@ -20,6 +20,8 @@ export interface FieldSpec {
   readonly required?: boolean
   /** Accepted ids for {@link FieldKind} `enum`; each id also names its label key. */
   readonly options?: readonly string[]
+  /** Mask the value like a password until the reader opts to reveal it. */
+  readonly secret?: boolean
   /** Modes this field matters for; absent means every mode. */
   readonly modes?: readonly TransportMode[]
 }
@@ -58,9 +60,9 @@ export const groups: readonly GroupSpec[] = [
       { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
       { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws', 'http'] },
       { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
-      { key: 'accessToken', kind: 'text', modes: ['forward-ws', 'http'] },
-      { key: 'reverseAccessToken', kind: 'text', modes: ['reverse-ws'] },
-      { key: 'webhookSecret', kind: 'text', modes: ['http'] },
+      { key: 'accessToken', kind: 'text', secret: true, modes: ['forward-ws', 'http'] },
+      { key: 'reverseAccessToken', kind: 'text', secret: true, modes: ['reverse-ws'] },
+      { key: 'webhookSecret', kind: 'text', secret: true, modes: ['http'] },
       { key: 'heartbeatTimeout', kind: 'number', min: 0 }
     ]
   },

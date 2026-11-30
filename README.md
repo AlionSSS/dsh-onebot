@@ -51,7 +51,7 @@ dsh plugin --profile web add dsh-onebot
 | `modelProvider`     | 空                      | 机器人级对话模型供应商路由；留空继承 DSH 默认 |
 | `model`             | 空                      | 机器人级对话模型 ID；留空继承 DSH 默认 |
 
-数组在设置 UI 中每行一个 ID，保存时去空白并且去重。令牌与签名密钥直接保存在 profile 补丁（`cordis.patch.yml`）中，设置页会原样显示，便于对照 OneBot 客户端填写；它们不再经过 DSH credentials。
+数组在设置 UI 中每行一个 ID，保存时去空白并且去重。令牌与签名密钥直接保存在 profile 补丁（`cordis.patch.yml`）中；设置页默认把它们按密码框遮蔽（`***`），点输入框右侧的眼睛图标才显示明文，方便对照 OneBot 客户端填写。它们不再经过 DSH credentials。
 
 `modelProvider` 与 `model` 必须同时填写才会覆盖 DSH 的默认模型；只填一个时按未填写处理，机器人继续继承默认值。该覆盖只作用于本机器人，不做会话级区分；选中的模型不可用时直接失败，不回退到其他模型。
 

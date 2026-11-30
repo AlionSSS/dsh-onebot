@@ -131,6 +131,28 @@ export const styles = {
       resize: 'vertical',
       opacity: disabled ? 0.6 : 1
     }) as const,
+  secretField: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center'
+  } as const,
+  secretToggle: {
+    position: 'absolute',
+    top: '50%',
+    right: 4,
+    transform: 'translateY(-50%)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+    height: 28,
+    padding: 0,
+    border: 0,
+    borderRadius: 6,
+    background: 'none',
+    color: 'var(--dsw-alias-label-tertiary)',
+    cursor: 'pointer'
+  } as const,
   select: {
     appearance: 'none',
     minWidth: 160,
