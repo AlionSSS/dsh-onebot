@@ -57,7 +57,15 @@ dsh plugin --profile web add dsh-onebot
 
 设置在「设置 → OneBot」分区页里编辑：顶部常驻只读连接状态（连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误；每 3 秒轮询，页面隐藏时暂停），下面是「连接 / 回复行为 / 访问控制 / 高级」四组共 24 个配置项（其中机器人专用模型的供应商与模型合为一个下拉框），保存时一次性提交，带 Host revision 校验。连接组只列出当前连接模式用得上的字段（正向 WS 用地址与出站令牌，反向 WS 用监听三元组与入站令牌），切换模式不会清掉其他模式已保存的值——它们共用同一份配置，只是各自显示自己那一部分。页面还从 `/onebot/api/models` 读取可选模型目录，同样是只读、仅本机同源。
 
-`onebot_reply` 是插件自己注册的工具，只在有入站消息的那一轮可用：模型可以用它改写本轮回复的文本，或附上图片地址。图片地址必须由模型自己给出，而入站图片是以附件形式交给模型的，所以它实际上拿不到可复用的 URL——发图分支基本不会触发，回复仍然走最终文本。
+回复发出前会经过 `onebot/reply` 瀑布钩子：宿主插件拿到这一轮的 `draft`，改 `draft.text`、往 `draft.images` 里加图片地址、或者把 `draft.quote` 关掉，再调 `next()` 交给后面的监听者。多个插件按注册顺序叠加，钩子抛错只记日志、回复照常发出；没有最终文本的轮次不会触发钩子，所以插件不能凭空发消息。图片最多 4 张，空白文本与重复地址会被丢掉。
+
+```ts
+ctx.on('onebot/reply', (draft, event, next) => {
+  draft.text = `${draft.text}~`                          // 润色
+  draft.images.push('https://example.test/sticker.png')  // 追加表情
+  return next()
+})
+```
 
 只有连接类字段（`transport`、`url`、`listenHost`、`listenPort`、`listenPath`、`accessToken`、`reverseAccessToken`、`heartbeatTimeout`）保存后会重建传输，界面会先要求确认；其余字段下一轮消息即生效，不断开连接。两种情况都不重建已有 Agent 会话。配置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`；配置文件只读或该 entry 没有向浏览器暴露配置时，页面降级为只读状态面板并说明原因。
 
@@ -99,7 +107,7 @@ dsh plugin --profile web add dsh-onebot
 
 - 一个群就是一个会话：同群所有成员共用一份上下文，前一人的轮次对后一人可见。每条入站群消息在进入上下文时带 `[群名片或昵称(QQ)]` 前缀，用于区分发言人；私聊（含临时会话）仍按对方各自独立。旧版本把成员 ID 拼进会话键，升级后按成员保存的群会话不再续接。
 - `groupContextEnabled`（默认开启）让未被叫到的群聊消息也进入这份上下文：它们只缓存在内存里，不唤醒模型、不发起请求，在下一次真正需要回复的群聊轮次前作为前文注入。缓存按群隔离，最多保留最近 20 条、30 分钟内的消息，正文合计不超过 2000 字；被交互接口识别为命令的消息不入缓存，进程重启后清空。消息里的图片会在入缓存时就经 attachments 保存为 durable ref，并在前文里以 `[image]` 标记后附带最多 4 张最新的图片块；下载失败只丢图片、保留文本
-- 回复默认使用本轮最终 assistant 文本；群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。`onebot_reply` 仅作为可选的图片、改口或替换通道，其 `quote` 参数不再决定引用。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
+- 回复默认使用本轮最终 assistant 文本；群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。宿主插件可以通过 `onebot/reply` 瀑布钩子改写文本、追加图片或调整引用，模型侧没有相应工具。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
 
 - 入站图片只接受公网 `http(s)` URL 或带媒体类型的 `data:` URL，限制重定向、总下载时间和字节数后经 DSH attachments 保存 durable ref；不读取 OneBot 机器本地路径，单独 `base64://` 因缺少可信媒体类型而拒绝
 

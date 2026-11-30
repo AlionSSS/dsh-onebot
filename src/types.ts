@@ -45,6 +45,16 @@ export interface OneBotTurn {
   close(): void
 }
 
+/** What `onebot/reply` listeners rewrite before the reply leaves the bot. */
+export interface OneBotReplyDraft {
+  /** Text to send; empty or absent sends images only. */
+  text?: string
+  /** Image sources appended after the text; each becomes an OneBot image segment. */
+  images: string[]
+  /** Quote the inbound message; group replies only, private replies never quote. */
+  quote: boolean
+}
+
 /** Trusted host hooks; not part of the OneBot wire protocol. */
 export interface OneBotInteraction {
   /** Classify without side effects. The adapter calls the returned function only after authorization and deduplication. */
@@ -61,6 +71,24 @@ declare module "@deepseek-ai/cordis" {
   interface Context {
     onebotObserver?: OneBotObserver
     onebotInteraction?: OneBotInteraction
+  }
+
+  interface Events {
+    /**
+     * Rewrite one reply before it is sent. Mutate the draft in place and call
+     * `next()`; listeners run in registration order, and the host sends
+     * whatever the last one leaves. A throwing listener aborts the rest of the
+     * chain and is logged; the reply still goes out.
+     * @mode waterfall
+     * @param draft - the reply as built so far.
+     * @param event - the inbound OneBot event, read-only.
+     * @param next - delegate to the remaining listeners.
+     */
+    "onebot/reply"(
+      draft: OneBotReplyDraft,
+      event: Readonly<Record<string, unknown>>,
+      next: () => void | Promise<void>
+    ): void | Promise<void>
   }
 }
 

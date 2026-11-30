@@ -29,7 +29,6 @@ await test("DSH settings update reconnects transport and an existing session res
   const calls = []
   let inbound
   let followups = 0
-  let skipReplyTool = false
   let sessionEvents = []
   const offered = new Set()
   let offeredDuringTurn = []
@@ -39,20 +38,12 @@ await test("DSH settings update reconnects transport and an existing session res
   })
   const mount = (options, id) => {
     calls.push(id)
-    // One queued call and one tool table per session: two sessions must not
-    // consume each other's queued reply or call into another session's tool.
-    let queuedReply
-    const tools = new Map()
     const agentCtx = new Context()
     agentCtx.provide("systemPrompt", { context() {} })
     agentCtx.provide("tools", {
       register(tool) {
-        tools.set(tool.name, tool)
         offered.add(tool.name)
-        return () => {
-          tools.delete(tool.name)
-          offered.delete(tool.name)
-        }
+        return () => offered.delete(tool.name)
       },
     })
     options.setup(agentCtx)
@@ -61,18 +52,16 @@ await test("DSH settings update reconnects transport and an existing session res
         get session() {
           return { seq: 0, snapshotEvents: () => sessionEvents }
         },
-        async whenIdle() {
-          if (queuedReply) {
-            await queuedReply.execute({ text: "received", quote: true })
-            queuedReply = undefined
-          }
-        },
+        async whenIdle() {},
         followup(message) {
           followups += 1
           inbound = message
           offeredDuringTurn = [...offered]
-          queuedReply =
-            !skipReplyTool && tools.has("onebot_reply") ? tools.get("onebot_reply") : undefined
+          // The agent's own final text, exactly what the host would log.
+          sessionEvents = [{
+            type: "assistant/message",
+            data: { message: { content: [{ type: "text", text: "received" }] } }
+          }]
         }
       },
       async dispose() {}
@@ -360,20 +349,43 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(request, ok(458))
   })
 
-  await t.test("final assistant text is sent when onebot_reply is not called", async () => {
-    skipReplyTool = true
-    sessionEvents = [{
-      type: "assistant/message",
-      data: { message: { content: [{ type: "text", text: "fallback reply" }] } }
-    }]
+  await t.test("reply hooks rewrite the text and append images", async () => {
+    const off = ctx.on("onebot/reply", (draft, event, next) => {
+      draft.text = `${draft.text}!`
+      draft.images.push("https://example.test/sticker.png")
+      return next()
+    })
     const request = await nextReply(400)
-    assert.equal(request.action, "send_private_msg")
     assert.deepEqual(request.params.message, [
-      { type: "text", data: { text: "fallback reply" } }
+      { type: "text", data: { text: "received!" } },
+      { type: "image", data: { file: "https://example.test/sticker.png" } }
     ])
     reply(request, ok(459))
-    skipReplyTool = false
-    sessionEvents = []
+    off()
+  })
+
+  await t.test("reply hooks may drop the text and send an image only", async () => {
+    const off = ctx.on("onebot/reply", (draft, event, next) => {
+      draft.text = "   "
+      draft.images.push("https://example.test/a.png", "https://example.test/a.png")
+      return next()
+    })
+    const request = await nextReply(450)
+    assert.deepEqual(request.params.message, [
+      { type: "image", data: { file: "https://example.test/a.png" } }
+    ])
+    reply(request, ok(460))
+    off()
+  })
+
+  await t.test("a throwing reply hook cannot swallow the message", async () => {
+    const off = ctx.on("onebot/reply", () => {
+      throw new Error("hook boom")
+    })
+    const request = await nextReply(451)
+    assert.deepEqual(request.params.message, [{ type: "text", data: { text: "received" } }])
+    reply(request, ok(461))
+    off()
   })
 
   await t.test("an unaddressed group message reaches the next member's turn", async () => {

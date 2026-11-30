@@ -10,7 +10,6 @@ import type {} from "@deepseek-ai/dsh-agent-default-model"
 import { createUserMessage, type ContentBlock, type UserMessage } from "@deepseek-ai/dsh-llm"
 import { SessionId } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
-import { defineTool } from "@deepseek-ai/dsh-tools"
 import type {} from "@deepseek-ai/dsh-system-prompt"
 import type { ImageAttachmentRef } from "@deepseek-ai/dsh-attachment"
 import {
@@ -32,7 +31,7 @@ import { saveIncomingImages } from "./images"
 import { resolveModelSelection, type ModelSelection } from "./model-selection"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import { createOneBotTransport, type OneBotTransport } from "./transport"
-import type { OneBotConfig, OneBotObserver, OneBotSegment, OneBotStatus, OneBotTurn } from "./types"
+import type { OneBotConfig, OneBotObserver, OneBotReplyDraft, OneBotSegment, OneBotStatus, OneBotTurn } from "./types"
 import { messageEventSeq } from "./volatile-context"
 
 /** Package version, read from the shipped package.json so the two can never drift. */
@@ -50,21 +49,8 @@ declare module "@deepseek-ai/dsh-llm" {
   }
 }
 
-interface ReplyCandidate {
-  text?: string
-  images: string[]
-  quote: boolean
-}
-
-interface ReplyState {
-  active: boolean
-  sourceMessageId?: string | number
-  candidate?: ReplyCandidate
-}
-
 interface SessionEntry {
   handle: AgentHandle
-  reply: ReplyState
   /** Agent scope, kept so each turn can register its own memory tools. */
   scope?: Context
 }
@@ -129,6 +115,28 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
     if (text !== "") return text
   }
   return undefined
+}
+
+/** Reply hooks add at most this many images: one message should stay readable. */
+const replyMaxImages = 4
+
+/**
+ * Normalize what the hooks left in the draft. A blank text, duplicate or blank
+ * image sources and images past the cap are dropped; `undefined` means the
+ * hooks removed the whole reply and nothing is sent.
+ */
+function replyDraft(draft: OneBotReplyDraft): { text?: string; images: string[] } | undefined {
+  const text = typeof draft.text === "string" ? draft.text.trim() : ""
+  const images = [
+    ...new Set(
+      (Array.isArray(draft.images) ? draft.images : [])
+        .filter((image): image is string => typeof image === "string")
+        .map((image) => image.trim())
+        .filter((image) => image !== "")
+    )
+  ].slice(0, replyMaxImages)
+  if (text === "" && images.length === 0) return undefined
+  return { ...(text === "" ? {} : { text }), images }
 }
 
 export class OneBotClient {
@@ -499,7 +507,6 @@ export class OneBotClient {
     if (this.stopped) throw new Error("onebot: client is stopped")
     const selection = this.modelSelection()
     const sessionId = SessionId(key)
-    const reply: ReplyState = { active: false }
     let setupScope: Context | undefined
     const setup: AgentSetup = (agentCtx) => {
       setupScope = agentCtx
@@ -516,9 +523,8 @@ export class OneBotClient {
       agentCtx.systemPrompt.context({
         name: "onebot:message-source",
         order: 100,
-        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, ${scope}. Answer normally: the final assistant text is sent once this turn is idle. A body of [mention:self] means the sender mentioned the bot without any words: answer that call. Group replies quote the inbound message only when the host enables it; private replies never quote. Call onebot_reply only to send images or replace that text.`
+        text: `OneBot v11 message source: self_id=${String(event.self_id)}, message_type=${event.message_type}, sub_type=${event.sub_type ?? "unknown"}, ${scope}. Answer normally: the final assistant text is sent once this turn is idle. A body of [mention:self] means the sender mentioned the bot without any words: answer that call. Group replies quote the inbound message only when the host enables it; private replies never quote.`
       })
-      agentCtx.tools.register(this.replyTool(reply))
     }
     const options = {
       agentOptions: { provider: selection.provider, model: selection.model },
@@ -536,49 +542,9 @@ export class OneBotClient {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
     }
-    const entry: SessionEntry = { handle, reply, ...(setupScope === undefined ? {} : { scope: setupScope }) }
+    const entry: SessionEntry = { handle, ...(setupScope === undefined ? {} : { scope: setupScope }) }
     this.sessions.set(key, entry)
     return entry
-  }
-
-  private replyTool(state: ReplyState) {
-    return defineTool({
-      name: "onebot_reply",
-      description:
-        "Set the final reply for the current OneBot turn. Later calls replace the earlier candidate.",
-      parameters: {
-        text: { type: "string", description: "Reply text. Omit when sending only images." },
-        images: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional image sources accepted by the OneBot implementation."
-        },
-        quote: {
-          type: "boolean",
-          description: "Deprecated: group quoting is controlled by the host quoteReplies setting."
-        }
-      },
-      output: {
-        schema: { type: "string" },
-        render: (_args, value) => [{ type: "text", text: value }]
-      },
-      execute: async (args) => {
-        if (!state.active)
-          throw new Error(
-            "onebot_reply is only available while processing an inbound OneBot message"
-          )
-        const images = args.images ?? []
-        if ((args.text === undefined || args.text === "") && images.length === 0) {
-          throw new Error("onebot_reply requires text or at least one image")
-        }
-        state.candidate = {
-          text: args.text,
-          images,
-          quote: args.quote !== false && state.sourceMessageId !== undefined
-        }
-        return "Final OneBot reply queued; a later onebot_reply call in this turn replaces it."
-      }
-    })
   }
 
   private async run(
@@ -633,7 +599,6 @@ export class OneBotClient {
               ...tool,
               execute: async (args, exec) => {
                 if (
-                  !entry.reply.active ||
                   turn.invalidated?.aborted ||
                   !this.activeTurns.has(turn) ||
                   exec.agent !== agent
@@ -653,12 +618,7 @@ export class OneBotClient {
         )
       }
     }
-    entry.reply.active = true
-    entry.reply.candidate = undefined
-    entry.reply.sourceMessageId = event.message_id
     const cancel = () => {
-      entry.reply.active = false
-      entry.reply.candidate = undefined
       agent.cancel({ kind: "hook", reason: "OneBot interaction turn invalidated" })
     }
     invalidated?.addEventListener("abort", cancel, { once: true })
@@ -675,26 +635,42 @@ export class OneBotClient {
       agent.followup(message)
       await agent.whenIdle()
     } finally {
-      entry.reply.active = false
-      entry.reply.sourceMessageId = undefined
       invalidated?.removeEventListener("abort", cancel)
       for (const dispose of disposers) dispose()
     }
     if (leading.length > 0 || (memory !== undefined && memory.trim() !== ""))
       this.stripTurnContext(agent, message, durable)
-    const candidate = entry.reply.candidate as ReplyCandidate | undefined
-    entry.reply.candidate = undefined
     if (this.stopped || invalidated?.aborted) return
-    const fallback =
-      candidate === undefined ? finalAssistantText(agent, fromSeq) : undefined
-    const reply =
-      candidate ??
-      (fallback === undefined
-        ? undefined
-        : { text: fallback, images: [], quote: event.message_id !== undefined })
+    const fallback = finalAssistantText(agent, fromSeq)
+    // A turn that produced no text is not a reply: hooks must not turn silence
+    // into an unsolicited message.
+    if (fallback === undefined) return
+    const draft: OneBotReplyDraft = {
+      text: fallback,
+      images: [],
+      quote: this.source().quoteReplies
+    }
+    await this.rewriteReply(draft, event)
+    const reply = replyDraft(draft)
     if (reply === undefined) return
-    const segments = replySegments(event, reply, this.source().quoteReplies)
+    const segments = replySegments(event, reply, draft.quote === true)
     await this.sendReply(event, segments, true, turn)
+  }
+
+  /**
+   * Run the host's reply hooks. A hook that throws is logged and skipped so a
+   * broken plugin cannot swallow the message; whatever it already wrote stays.
+   */
+  private async rewriteReply(draft: OneBotReplyDraft, event: OneBotMessageEvent): Promise<void> {
+    try {
+      // The explicit carrier argument keeps `waterfall` from mistaking the draft
+      // object for the listener `this`.
+      await this.ctx.waterfall(this.ctx, "onebot/reply", draft, structuredClone(event.raw), () => undefined)
+    } catch (error) {
+      this.ctx.logger.warn(
+        `onebot: reply hook failed: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
   }
 
   /**

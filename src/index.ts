@@ -27,6 +27,7 @@ export type {
   OneBotId,
   OneBotInteraction,
   OneBotObserver,
+  OneBotReplyDraft,
   OneBotSegment,
   OneBotSendConfirmation,
   OneBotStatus,
