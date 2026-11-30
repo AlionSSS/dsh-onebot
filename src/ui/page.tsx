@@ -9,6 +9,7 @@ import {
   groups,
   isConnectionField,
   parseValue,
+  urlSchemeOk,
   type TransportMode
 } from '../field-schema'
 import { styles } from './styles'
@@ -99,7 +100,8 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     if (!visibleKeys.has(key)) continue
     const spec = fieldOf(key)
     if (spec === undefined) continue
-    if (parseValue(spec, draft[key]) === undefined) {
+    const parsed = parseValue(spec, draft[key])
+    if (parsed === undefined) {
       invalid.set(
         key,
         spec.kind === 'number'
@@ -110,9 +112,25 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
       )
       continue
     }
+    if (key === 'url' && typeof parsed === 'string' && !urlSchemeOk(parsed, mode)) {
+      invalid.set(key, t('invalidUrlScheme', { scheme: mode === 'http' ? 'http://' : 'ws://' }))
+      continue
+    }
     if (changed(spec, draft[key], values[key])) dirty.push(key)
   }
   const rebuilds = dirty.some(isConnectionField)
+
+  // HTTP mode reuses the listen triple for its webhook receiver; naming it
+  // "listen" there makes readers mistake it for the reverse WebSocket section.
+  const textKey = (key: string) =>
+    mode === 'http' &&
+    (key === 'url' ||
+      key === 'listenHost' ||
+      key === 'listenPort' ||
+      key === 'listenPath' ||
+      key === 'webhookSecret')
+      ? `${key}Http`
+      : key
 
   const edit = (key: string, next: string | boolean) => {
     setNotice(undefined)
@@ -229,15 +247,17 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                 {open ? (
                   <div style={styles.groupBody}>
                     {group.id === 'connection' ? (
-                      <p style={{ ...styles.hint(false), paddingTop: 8 }}>{t('modeNote')}</p>
+                      <p style={{ ...styles.hint(false), paddingTop: 8 }}>
+                        {t(mode === 'http' ? 'modeNoteHttp' : 'modeNote')}
+                      </p>
                     ) : null}
                     {group.fields.map((spec, index) => (
                       <FieldRow
                         key={spec.key}
                         spec={spec}
                         first={index === 0}
-                        label={t(spec.key)}
-                        hint={t(`${spec.key}Hint`)}
+                        label={t(textKey(spec.key))}
+                        hint={t(`${textKey(spec.key)}Hint`)}
                         invalid={invalid.get(spec.key)}
                         disabled={!editable}
                         t={t}

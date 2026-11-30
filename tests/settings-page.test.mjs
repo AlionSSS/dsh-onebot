@@ -11,7 +11,8 @@ import {
   groups,
   isConnectionField,
   parseValue,
-  reconnects
+  reconnects,
+  urlSchemeOk
 } from "../lib/index.js"
 
 const config = (overrides = {}) => ({
@@ -107,6 +108,16 @@ await test("only the token fields start masked", () => {
     .filter((field) => field.secret === true)
     .map((field) => field.key)
   assert.deepEqual(secret, ["accessToken", "reverseAccessToken", "webhookSecret"])
+})
+
+await test("the outbound URL must match the mode", () => {
+  assert.equal(urlSchemeOk("ws://127.0.0.1:3001", "forward-ws"), true)
+  assert.equal(urlSchemeOk("wss://example.test/ws", "forward-ws"), true)
+  assert.equal(urlSchemeOk("http://127.0.0.1:3000/", "forward-ws"), false)
+  assert.equal(urlSchemeOk("http://127.0.0.1:3000/", "http"), true)
+  assert.equal(urlSchemeOk("https://example.test/", "http"), true)
+  assert.equal(urlSchemeOk("ws://127.0.0.1:3000", "http"), false)
+  assert.equal(urlSchemeOk("not a url", "http"), false)
 })
 
 await test("text may be blank unless the field is required", () => {

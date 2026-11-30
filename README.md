@@ -6,7 +6,7 @@ DeepSeek Harness（DSH）的 OneBot v11 适配器，支持 HTTP、正向和反�
 
 - `forward-ws`（默认）：连接 OneBot 正向 WebSocket，事件和 action 共用连接
 - `reverse-ws`：监听 WebSocket，等待 OneBot 反向连接。路径按 `listenPath` 精确匹配；令牌接受 `Authorization: Bearer <token>`、裸 `Authorization: <token>`、`X-Access-Token` 或 `?access_token=` 四种形式。`X-Client-Role` / `X-Self-ID` 可省略：缺省角色按单连接 `Universal` 处理，`self_id` 从首个事件补齐。
-- `http`：以 `url` 调用标准 HTTP API，同时在配置的监听地址提供 HTTP POST webhook
+- `http`（界面里叫 “HTTP API + Webhook”）：以 `url`（必须是 `http(s)://`）调用 OneBot 的 HTTP API，同时在本机 `listenHost:listenPort/listenPath` 提供 HTTP POST webhook 接收事件。监听三元组是本机接收端，不是 OneBot 服务端地址，也与反向 WebSocket 无关；只支持会主动 POST 事件的实现（如 go-cqhttp）。SnowLuma 的 “HTTP API” 不会向本机 POST 事件，连它应改用正向 WebSocket 并开启它的 WebSocket 复用。
 
 四种标准 `post_type` 是 `message`、`notice`、`request`、`meta_event`；只有 `message` 创建 Agent 交互。
 传输层接受并解析四种标准 `post_type`；只有 `message` 事件进入 Agent，其余事件不创建会话或回复。

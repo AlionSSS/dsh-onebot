@@ -118,6 +118,21 @@ export function appliesToMode(field: FieldSpec, mode: TransportMode): boolean {
   return field.modes === undefined || field.modes.includes(mode)
 }
 
+/**
+ * Whether the outbound address uses the scheme its mode can dial:
+ * forward WebSocket needs `ws(s)://`, the HTTP API needs `http(s)://`.
+ */
+export function urlSchemeOk(value: string, mode: TransportMode): boolean {
+  try {
+    const { protocol } = new URL(value)
+    return mode === 'http'
+      ? protocol === 'http:' || protocol === 'https:'
+      : protocol === 'ws:' || protocol === 'wss:'
+  } catch {
+    return false
+  }
+}
+
 /** Text a field shows for one configuration value. */
 export function formatValue(field: FieldSpec, value: unknown): string | boolean {
   if (field.kind === 'boolean') return value === true

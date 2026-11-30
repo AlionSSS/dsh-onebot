@@ -43,6 +43,7 @@ export {
   isConnectionField,
   optionKey,
   parseValue,
+  urlSchemeOk,
   type FieldKind,
   type FieldSpec,
   type GroupId,
