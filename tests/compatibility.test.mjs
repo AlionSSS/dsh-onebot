@@ -160,6 +160,24 @@ await test("DSH settings update reconnects transport and an existing session res
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(dropped, false, "a per-message field must not rebuild the connection")
   assert.equal(entry.fiber, fiber, "volatile edit must not remount the plugin")
+  // The settings page writes `{op:'set', path:[field]}` ops, not patches.
+  const descriptor = () => ctx.settings.describe().find((row) => row.ns === "custom-onebot")
+  const revision = descriptor().revision
+  await ctx.settings.mutate(
+    "custom-onebot",
+    [{ op: "set", path: ["heartbeatTimeout"], value: 60000 }],
+    revision
+  )
+  assert.equal(descriptor().value.heartbeatTimeout, 60000)
+  await assert.rejects(
+    ctx.settings.mutate(
+      "custom-onebot",
+      [{ op: "set", path: ["heartbeatTimeout"], value: 30000 }],
+      revision
+    ),
+    /revision/i,
+    "a stale revision must be refused instead of clobbering a newer document"
+  )
   // A connection field does: the transport is rebuilt against the new URL.
   const reconnected = once(replacement, "connection")
   await ctx.settings.update("custom-onebot", {

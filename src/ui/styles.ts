@@ -178,15 +178,22 @@ export const styles = {
       borderRadius: 999,
       background: color
     }) as const,
-  saveBar: {
+  saveDock: {
     position: 'sticky',
     bottom: 0,
+    zIndex: 2,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+    paddingTop: 8,
+    background: 'var(--dsw-alias-bg-base)'
+  } as const,
+  saveBar: {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
     padding: '12px 0 4px',
-    borderTop: '1px solid var(--dsw-alias-border-l2)',
-    background: 'var(--dsw-alias-bg-base)'
+    borderTop: '1px solid var(--dsw-alias-border-l2)'
   } as const,
   saveBarText: {
     flex: 1,

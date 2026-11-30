@@ -38,6 +38,11 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
   const [saving, setSaving] = React.useState(false)
   const [notice, setNotice] = React.useState(undefined as Notice)
   const [status, setStatus] = React.useState({ phase: 'loading' } as StatusState)
+  // The confirmation replaces the save bar, so a click can never look inert.
+  const dockRef = React.useRef(null)
+  React.useEffect(() => {
+    if (confirming) dockRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [confirming])
 
   // Poll only while the page is on screen: a hidden tab must not keep asking.
   React.useEffect(() => {
@@ -251,48 +256,48 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
           })
         : null}
 
-      {confirming ? (
-        <div style={styles.confirm}>
-          <p style={styles.confirmTitle}>{t('confirmTitle')}</p>
-          <p style={styles.hint(false)}>{t('confirmBody')}</p>
-          <div style={styles.confirmActions}>
-            <ui.Button variant="outline" onClick={() => setConfirming(false)}>
-              {t('confirmCancel')}
-            </ui.Button>
-            <ui.Button variant="primary" disabled={saving} onClick={() => void commit()}>
-              {saving ? t('saving') : t('confirmOk')}
-            </ui.Button>
-          </div>
-        </div>
-      ) : null}
-
       {view.status === 'ready' ? (
-        <div style={styles.saveBar}>
-          <p
-            style={
-              notice?.tone === 'error'
-                ? { ...styles.saveBarText, color: 'var(--dsw-alias-label-error)' }
-                : styles.saveBarText
-            }
-          >
-            {notice !== undefined
-              ? notice.text
-              : confirming
-                ? t('confirmingHint')
-                : dirty.length > 0
-                  ? t('unsaved', { count: dirty.length })
-                  : t('noChanges')}
-          </p>
-          <ui.Button variant="outline" disabled={dirty.length === 0 || saving} onClick={discard}>
-            {t('discard')}
-          </ui.Button>
-          <ui.Button
-            variant="primary"
-            disabled={!editable || invalid.size > 0 || dirty.length === 0 || saving || confirming}
-            onClick={save}
-          >
-            {saving ? t('saving') : t('save')}
-          </ui.Button>
+        <div ref={dockRef} style={styles.saveDock}>
+          {confirming ? (
+            <div style={styles.confirm}>
+              <p style={styles.confirmTitle}>{t('confirmTitle')}</p>
+              <p style={styles.hint(false)}>{t('confirmBody')}</p>
+              <div style={styles.confirmActions}>
+                <ui.Button variant="outline" onClick={() => setConfirming(false)}>
+                  {t('confirmCancel')}
+                </ui.Button>
+                <ui.Button variant="primary" disabled={saving} onClick={() => void commit()}>
+                  {saving ? t('saving') : t('confirmOk')}
+                </ui.Button>
+              </div>
+            </div>
+          ) : (
+            <div style={styles.saveBar}>
+              <p
+                style={
+                  notice?.tone === 'error'
+                    ? { ...styles.saveBarText, color: 'var(--dsw-alias-label-error)' }
+                    : styles.saveBarText
+                }
+              >
+                {notice !== undefined
+                  ? notice.text
+                  : dirty.length > 0
+                    ? t('unsaved', { count: dirty.length })
+                    : t('noChanges')}
+              </p>
+              <ui.Button variant="outline" disabled={dirty.length === 0 || saving} onClick={discard}>
+                {t('discard')}
+              </ui.Button>
+              <ui.Button
+                variant="primary"
+                disabled={!editable || invalid.size > 0 || dirty.length === 0 || saving}
+                onClick={save}
+              >
+                {saving ? t('saving') : t('save')}
+              </ui.Button>
+            </div>
+          )}
         </div>
       ) : null}
     </div>
