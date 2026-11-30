@@ -37,7 +37,7 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     settings.getSnapshot
   )
   const [draft, setDraft] = React.useState({} as Draft)
-  const [expanded, setExpanded] = React.useState({ connection: true } as Record<string, boolean>)
+  const [expanded, setExpanded] = React.useState({} as Record<string, boolean>)
   const [confirming, setConfirming] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [notice, setNotice] = React.useState(undefined as Notice)
@@ -223,10 +223,7 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
 
   return (
     <div style={styles.page}>
-      <div>
-        <h2 style={styles.heading}>{t('title')}</h2>
-        <p style={styles.intro}>{t('intro')}</p>
-      </div>
+      <h2 style={styles.heading}>{t('title')}</h2>
 
       <StatusStrip state={status} t={t} />
 

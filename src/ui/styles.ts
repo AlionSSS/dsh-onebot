@@ -33,12 +33,6 @@ export const styles = {
     lineHeight: 1.4,
     color: 'var(--dsw-alias-label-primary)'
   } as const,
-  intro: {
-    margin: '6px 0 0',
-    fontSize: 13,
-    lineHeight: 1.6,
-    color: 'var(--dsw-alias-label-tertiary)'
-  } as const,
   notice: (tone: 'error' | 'warn' | 'muted' = 'muted') =>
     ({
       margin: 0,
@@ -236,10 +230,9 @@ export const styles = {
     verticalAlign: 'bottom'
   } as const,
   statusStrip: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 16,
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    gap: '12px 16px',
     padding: '12px 14px',
     border,
     borderRadius: 12,
@@ -249,7 +242,7 @@ export const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 2,
-    minWidth: 96
+    minWidth: 0
   } as const,
   statusKey: {
     fontSize: 11,

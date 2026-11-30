@@ -55,7 +55,7 @@ const local = {
     color: 'var(--dsw-alias-label-primary)'
   } as const,
   main: {
-    flex: '1 1 280px',
+    flex: '1 1 0',
     minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
@@ -99,7 +99,8 @@ const local = {
     }) as const,
   actions: {
     display: 'flex',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    flex: '0 0 auto',
     justifyContent: 'flex-end',
     gap: 6,
     marginLeft: 'auto'

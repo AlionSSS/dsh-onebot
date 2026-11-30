@@ -62,6 +62,11 @@ export function StatusStrip(props: { state: StatusState; t: Translate }) {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={styles.dot(stateColor[view.state] ?? 'var(--dsw-alias-label-tertiary)')} />
             {t(`state${view.state.charAt(0).toUpperCase()}${view.state.slice(1)}`)}
+            {view.connectedAt === undefined ? null : (
+              <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400 }}>
+                · {duration(Date.now() - view.connectedAt)}
+              </span>
+            )}
           </span>
         }
       />
@@ -75,14 +80,7 @@ export function StatusStrip(props: { state: StatusState; t: Translate }) {
           messages: view.groupContextMessages
         })}
       />
-      <Cell
-        label={t('statusVersion')}
-        value={
-          view.connectedAt === undefined
-            ? view.version
-            : `${view.version} · ${t('connectedFor', { duration: duration(Date.now() - view.connectedAt) })}`
-        }
-      />
+      <Cell label={t('statusVersion')} value={view.version} />
       {view.lastError === null ? null : (
         <p style={styles.notice('error')}>
           {t('statusError')}: {view.lastError.message} ·{' '}

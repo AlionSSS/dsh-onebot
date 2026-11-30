@@ -3,7 +3,6 @@
 export const zh = {
   nav: 'OneBot',
   title: 'OneBot 连接与回复',
-  intro: '修改会写回 profile 配置；连接类字段保存后会重建连接，其余字段下一条消息起生效。',
 
   connection: '连接',
   bot: '机器人设置',
@@ -159,7 +158,6 @@ export const zh = {
   stateOpen: '已连接',
   stateReconnecting: '重连中',
   stateClosed: '已停止',
-  connectedFor: '已连接 {duration}',
   unknown: '—',
   contextValue: '{groups} 个群 / {messages} 条'
 }
@@ -167,7 +165,6 @@ export const zh = {
 export const en: Record<keyof typeof zh, string> = {
   nav: 'OneBot',
   title: 'OneBot connection and replies',
-  intro: 'Saves are written back to the profile. Connection fields rebuild the link; every other field applies from the next message.',
 
   connection: 'Connection',
   bot: 'Bot',
@@ -323,7 +320,6 @@ export const en: Record<keyof typeof zh, string> = {
   stateOpen: 'Connected',
   stateReconnecting: 'Reconnecting',
   stateClosed: 'Stopped',
-  connectedFor: 'up {duration}',
   unknown: '—',
   contextValue: '{groups} groups / {messages} messages'
 }
