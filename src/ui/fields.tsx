@@ -66,7 +66,7 @@ function EnumControl(props: {
 
 /** Menu ids are positional, so no provider or model id is ever spliced into the DOM. */
 const INHERIT_ID = 'inherit'
-const CUSTOM_ID = 'custom'
+const SAVED_ID = 'saved'
 const ROUTE_PREFIX = 'route:'
 
 /** The single value one provider/model pair round-trips through. */
@@ -84,14 +84,13 @@ function routeLabel(route: ModelRoute): string {
 /**
  * Provider and model picked as one route.
  *
- * The host's catalog is the only place a valid pair comes from, so the row is a
- * menu rather than two text boxes. A route the catalog cannot name — a saved
- * value whose provider is temporarily absent, or a model the adapter does not
- * advertise — keeps working through the manual fields behind "自定义".
+ * DSH already owns which providers and models exist, so the row is a menu over
+ * the host's catalog and nothing here invents combinations. A saved route the
+ * catalog no longer lists stays visible as one entry, so it is never silently
+ * dropped, but it can only be replaced by something the host still offers.
  */
 function ModelControl(props: {
   value: string
-  invalid: boolean
   disabled: boolean
   catalog: ModelCatalog | undefined
   pending: boolean
@@ -99,60 +98,20 @@ function ModelControl(props: {
   onChange: (next: string) => void
 }) {
   const [open, setOpen] = React.useState(false)
-  const [custom, setCustom] = React.useState(false)
   const routes = props.catalog?.routes ?? []
   const selected = routes.findIndex((route) => routeKey(route) === props.value)
-  // Until the catalog arrives nothing can look "unlisted", so a saved route
-  // must not flash into the manual fields on the way in.
-  const manual = !props.pending && (custom || (props.value !== '' && selected < 0))
-  if (manual) {
-    const at = props.value.indexOf('/')
-    const provider = at < 0 ? props.value : props.value.slice(0, at)
-    const model = at < 0 ? '' : props.value.slice(at + 1)
-    return (
-      <span style={styles.modelManual}>
-        <input
-          type="text"
-          spellCheck={false}
-          aria-label={props.t('modelProvider')}
-          placeholder={props.t('modelProvider')}
-          value={provider}
-          disabled={props.disabled}
-          aria-invalid={props.invalid}
-          onChange={(event: any) => props.onChange(`${event.target.value}/${model}`)}
-          style={styles.modelInput(props.invalid, props.disabled)}
-        />
-        <input
-          type="text"
-          spellCheck={false}
-          aria-label={props.t('model')}
-          placeholder={props.t('model')}
-          value={model}
-          disabled={props.disabled}
-          aria-invalid={props.invalid}
-          onChange={(event: any) => props.onChange(`${provider}/${event.target.value}`)}
-          style={styles.modelInput(props.invalid, props.disabled)}
-        />
-        <ui.Button
-          variant="toolbar"
-          disabled={props.disabled}
-          onClick={() => {
-            setCustom(false)
-            if (selected < 0) props.onChange('')
-          }}
-        >
-          {props.t('modelBackToList')}
-        </ui.Button>
-      </span>
-    )
-  }
+  const saved = props.value !== '' && selected < 0
   const fallback = props.catalog?.fallback
   const inherit =
     fallback !== undefined && fallback.provider !== '' && fallback.model !== ''
       ? props.t('modelInheritFrom', { model: `${fallback.provider} / ${fallback.model}` })
       : props.t('modelInherit')
   const current =
-    props.value === '' ? inherit : selected >= 0 ? routeLabel(routes[selected]) : props.value
+    props.value === ''
+      ? inherit
+      : selected >= 0
+        ? routeLabel(routes[selected])
+        : props.t('modelSaved', { route: props.value })
   return (
     <ui.Menu
       open={open}
@@ -160,16 +119,15 @@ function ModelControl(props: {
       items={[
         { id: INHERIT_ID, label: inherit },
         ...routes.map((route, index) => ({ id: `${ROUTE_PREFIX}${index}`, label: routeLabel(route) })),
-        { id: CUSTOM_ID, label: props.t('modelCustom') }
+        ...(saved ? [{ id: SAVED_ID, label: props.t('modelSaved', { route: props.value }) }] : [])
       ]}
       selectedId={
-        props.value === '' ? INHERIT_ID : selected >= 0 ? `${ROUTE_PREFIX}${selected}` : CUSTOM_ID
+        props.value === '' ? INHERIT_ID : selected >= 0 ? `${ROUTE_PREFIX}${selected}` : SAVED_ID
       }
       onSelect={(id: string) => {
         setOpen(false)
         if (id === INHERIT_ID) props.onChange('')
-        else if (id === CUSTOM_ID) setCustom(true)
-        else props.onChange(routeKey(routes[Number(id.slice(ROUTE_PREFIX.length))]))
+        else if (id !== SAVED_ID) props.onChange(routeKey(routes[Number(id.slice(ROUTE_PREFIX.length))]))
       }}
       align="start"
       portal
@@ -219,7 +177,6 @@ export function FieldRow(props: FieldRowProps) {
         <span style={styles.label}>{props.label}</span>
         <ModelControl
           value={typeof props.value === 'string' ? props.value : ''}
-          invalid={invalid !== undefined}
           disabled={disabled}
           catalog={props.catalog}
           pending={props.catalogPending === true}

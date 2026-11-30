@@ -165,28 +165,6 @@ export const styles = {
     fontSize: 13,
     cursor: 'pointer'
   } as const,
-  modelManual: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap'
-  } as const,
-  modelInput: (invalid: boolean, disabled: boolean) =>
-    ({
-      boxSizing: 'border-box',
-      flex: '1 1 140px',
-      minWidth: 140,
-      minHeight: 34,
-      border: `1px solid ${invalid ? 'var(--dsw-alias-label-error)' : 'var(--dsw-alias-border-l2)'}`,
-      borderRadius: 8,
-      background: 'var(--dsw-alias-bg-layer-2)',
-      color: 'var(--dsw-alias-label-primary)',
-      font: 'inherit',
-      fontSize: 13,
-      lineHeight: 1.5,
-      padding: '7px 12px',
-      opacity: disabled ? 0.6 : 1
-    }) as const,
   truncate: {
     display: 'inline-block',
     maxWidth: 320,
