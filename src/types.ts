@@ -70,8 +70,9 @@ export interface OneBotConfig {
   listenHost: string
   listenPort: number
   listenPath: string
-  accessTokenRef: string
-  webhookSecretRef: string
+  accessToken: string
+  reverseAccessToken: string
+  webhookSecret: string
   reconnectInterval: number
   requestTimeout: number
   heartbeatTimeout: number

@@ -1,6 +1,5 @@
 import type { Context } from "@deepseek-ai/cordis"
 import { createRequire } from "node:module"
-import { credentialRef } from "@deepseek-ai/dsh-credentials"
 import {
   installModelSelection,
   type AgentHandle,
@@ -152,16 +151,13 @@ export class OneBotClient {
     private readonly ctx: Context,
     private readonly source: () => OneBotConfig
   ) {
-    const resolveCredential = async (ref: string): Promise<string | undefined> => {
-      const credential = await ctx.get("credentials")?.resolve(credentialRef(ref))
-      return credential?.value
-    }
     this.transport = createOneBotTransport(
       source,
       (value) => this.receive(value),
       {
-        accessToken: () => resolveCredential(source().accessTokenRef),
-        webhookSecret: () => resolveCredential(source().webhookSecretRef)
+        accessToken: async () => source().accessToken.trim() || undefined,
+        reverseAccessToken: async () => source().reverseAccessToken.trim() || undefined,
+        webhookSecret: async () => source().webhookSecret.trim() || undefined
       },
       ctx.logger
     )

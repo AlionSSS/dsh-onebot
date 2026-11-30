@@ -5,7 +5,7 @@ DeepSeek Harness（DSH）的 OneBot v11 适配器，支持 HTTP、正向和反�
 ## Transport
 
 - `forward-ws`（默认）：连接 OneBot 正向 WebSocket，事件和 action 共用连接
-- `reverse-ws`：监听 WebSocket，等待 OneBot 反向连接
+- `reverse-ws`：监听 WebSocket，等待 OneBot 反向连接。路径按 `listenPath` 精确匹配；令牌接受 `Authorization: Bearer <token>`、裸 `Authorization: <token>`、`X-Access-Token` 或 `?access_token=` 四种形式。`X-Client-Role` / `X-Self-ID` 可省略：缺省角色按单连接 `Universal` 处理，`self_id` 从首个事件补齐。
 - `http`：以 `url` 调用标准 HTTP API，同时在配置的监听地址提供 HTTP POST webhook
 
 四种标准 `post_type` 是 `message`、`notice`、`request`、`meta_event`；只有 `message` 创建 Agent 交互。
@@ -30,8 +30,9 @@ dsh plugin --profile web add dsh-onebot
 | `listenHost`        | `127.0.0.1`             | 反向 WS / webhook 监听地址           |
 | `listenPort`        | `3002`                  | 监听端口                             |
 | `listenPath`        | `/onebot`               | 监听路径                             |
-| `accessTokenRef`    | `ONEBOT_ACCESS_TOKEN`   | 访问令牌的 DSH credential ref        |
-| `webhookSecretRef`  | `ONEBOT_WEBHOOK_SECRET` | webhook secret 的 DSH credential ref |
+| `accessToken`       | 空                      | 正向 WS 与 HTTP API 的出站令牌       |
+| `reverseAccessToken` | 空                     | 反向 WS 的入站令牌，须与客户端一致   |
+| `webhookSecret`     | 空                      | HTTP webhook 的签名密钥              |
 | `reconnectInterval` | `5000`                  | 重连间隔（毫秒）                     |
 | `requestTimeout`    | `30000`                 | action 请求超时（毫秒）              |
 | `heartbeatTimeout`  | `120000`                | 心跳超时（毫秒），`0` 禁用           |
@@ -50,15 +51,15 @@ dsh plugin --profile web add dsh-onebot
 | `modelProvider`     | 空                      | 机器人级对话模型供应商路由；留空继承 DSH 默认 |
 | `model`             | 空                      | 机器人级对话模型 ID；留空继承 DSH 默认 |
 
-数组在设置 UI 中每行一个 ID，保存时去空白并且去重。token/secret 存入 DSH credentials，配置只保存引用名称。
+数组在设置 UI 中每行一个 ID，保存时去空白并且去重。令牌与签名密钥直接保存在 profile 补丁（`cordis.patch.yml`）中，设置页会原样显示，便于对照 OneBot 客户端填写；它们不再经过 DSH credentials。
 
 `modelProvider` 与 `model` 必须同时填写才会覆盖 DSH 的默认模型；只填一个时按未填写处理，机器人继续继承默认值。该覆盖只作用于本机器人，不做会话级区分；选中的模型不可用时直接失败，不回退到其他模型。
 
 入站图片默认只允许公网地址与代理 fake-IP（`198.18.0.0/15`），用于阻断 SSRF；后者是 Clash/mihomo 等代理的 fake-IP DNS 返回值，拨号只会连到代理本身，由代理按自身规则转发，因此 QQ 等图片域名开箱即用，不需要任何配置。回环、内网、链路本地等真实私有地址仍然拒绝。只有少数环境（如代理使用其他 fake-IP 段）仍被拒绝时，才把该域名填进 `imageHosts`，此时下载只信任名单并跳过地址校验，重定向目标同样必须命中名单。
 
-设置在「设置 → OneBot」分区页里编辑：顶部常驻只读连接状态（连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误；每 3 秒轮询，页面隐藏时暂停），下面是「连接 / 回复行为 / 访问控制 / 高级」四组共 24 项，保存时一次性提交，带 Host revision 校验。连接组只列出当前连接模式用得上的字段（正向 WS 用地址与令牌，反向 WS 用监听三元组与令牌，HTTP 用地址、监听三元组与签名密钥），切换模式不会清掉其他模式已保存的值——它们共用同一份配置，只是各自显示自己那一部分。
+设置在「设置 → OneBot」分区页里编辑：顶部常驻只读连接状态（连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误；每 3 秒轮询，页面隐藏时暂停），下面是「连接 / 回复行为 / 访问控制 / 高级」四组共 25 项，保存时一次性提交，带 Host revision 校验。连接组只列出当前连接模式用得上的字段（正向 WS 用地址与出站令牌，反向 WS 用监听三元组与入站令牌，HTTP 用地址、监听三元组、出站令牌与签名密钥），切换模式不会清掉其他模式已保存的值——它们共用同一份配置，只是各自显示自己那一部分。
 
-只有连接类字段（`transport`、`url`、`listenHost`、`listenPort`、`listenPath`、`accessTokenRef`、`webhookSecretRef`、`heartbeatTimeout`）保存后会重建传输，界面会先要求确认；其余字段下一轮消息即生效，不断开连接。两种情况都不重建已有 Agent 会话。配置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`；配置文件只读或该 entry 没有向浏览器暴露配置时，页面降级为只读状态面板并说明原因。
+只有连接类字段（`transport`、`url`、`listenHost`、`listenPort`、`listenPath`、`accessToken`、`reverseAccessToken`、`webhookSecret`、`heartbeatTimeout`）保存后会重建传输，界面会先要求确认；其余字段下一轮消息即生效，不断开连接。两种情况都不重建已有 Agent 会话。配置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`；配置文件只读或该 entry 没有向浏览器暴露配置时，页面降级为只读状态面板并说明原因。
 
 ```yaml
 - id: onebot
@@ -69,8 +70,9 @@ dsh plugin --profile web add dsh-onebot
     listenHost: 127.0.0.1
     listenPort: 3002
     listenPath: /onebot
-    accessTokenRef: ONEBOT_ACCESS_TOKEN
-    webhookSecretRef: ONEBOT_WEBHOOK_SECRET
+    accessToken: ''
+    reverseAccessToken: ''
+    webhookSecret: ''
     reconnectInterval: 5000
     requestTimeout: 30000
     heartbeatTimeout: 120000

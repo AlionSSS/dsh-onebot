@@ -20,8 +20,9 @@ const config = (overrides = {}) => ({
   listenHost: "127.0.0.1",
   listenPort: 3002,
   listenPath: "/onebot",
-  accessTokenRef: "ONEBOT_ACCESS_TOKEN",
-  webhookSecretRef: "ONEBOT_WEBHOOK_SECRET",
+  accessToken: "ONEBOT_ACCESS_TOKEN",
+  reverseAccessToken: "reverse-secret",
+  webhookSecret: "",
   reconnectInterval: 5000,
   requestTimeout: 30000,
   heartbeatTimeout: 120000,
@@ -74,7 +75,7 @@ await test("connection fields follow the selected mode", () => {
   assert.deepEqual(shown("forward-ws"), [
     "transport",
     "url",
-    "accessTokenRef",
+    "accessToken",
     "heartbeatTimeout"
   ])
   assert.deepEqual(shown("reverse-ws"), [
@@ -82,7 +83,7 @@ await test("connection fields follow the selected mode", () => {
     "listenHost",
     "listenPort",
     "listenPath",
-    "accessTokenRef",
+    "reverseAccessToken",
     "heartbeatTimeout"
   ])
   assert.deepEqual(shown("http"), [
@@ -91,7 +92,8 @@ await test("connection fields follow the selected mode", () => {
     "listenHost",
     "listenPort",
     "listenPath",
-    "webhookSecretRef",
+    "accessToken",
+    "webhookSecret",
     "heartbeatTimeout"
   ])
   const advanced = groups.find((group) => group.id === "advanced").fields

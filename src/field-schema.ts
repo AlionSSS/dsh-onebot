@@ -58,8 +58,9 @@ export const groups: readonly GroupSpec[] = [
       { key: 'listenHost', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
       { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws', 'http'] },
       { key: 'listenPath', kind: 'text', required: true, modes: ['reverse-ws', 'http'] },
-      { key: 'accessTokenRef', kind: 'text', modes: ['forward-ws', 'reverse-ws'] },
-      { key: 'webhookSecretRef', kind: 'text', modes: ['http'] },
+      { key: 'accessToken', kind: 'text', modes: ['forward-ws', 'http'] },
+      { key: 'reverseAccessToken', kind: 'text', modes: ['reverse-ws'] },
+      { key: 'webhookSecret', kind: 'text', modes: ['http'] },
       { key: 'heartbeatTimeout', kind: 'number', min: 0 }
     ]
   },

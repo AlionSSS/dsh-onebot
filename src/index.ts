@@ -50,6 +50,7 @@ export {
   type TransportMode
 } from "./field-schema"
 export { registerOneBotStatusGateway } from "./gateway"
+export { createOneBotTransport } from "./transport"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./images"
 export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {

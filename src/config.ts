@@ -21,14 +21,18 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .string()
       .default("/onebot")
       .description("反向 WebSocket 或 HTTP webhook 监听路径"),
-    accessTokenRef: z
+    accessToken: z
       .string()
-      .default("ONEBOT_ACCESS_TOKEN")
-      .description("访问令牌的 DSH 凭据引用"),
-    webhookSecretRef: z
+      .default("")
+      .description("正向 WebSocket 与 HTTP API 的出站令牌；留空表示不发送 Authorization"),
+    reverseAccessToken: z
       .string()
-      .default("ONEBOT_WEBHOOK_SECRET")
-      .description("webhook 签名密钥的 DSH 凭据引用"),
+      .default("")
+      .description("反向 WebSocket 的入站令牌，须与 OneBot 客户端填写的 Token 一致；留空表示不校验"),
+    webhookSecret: z
+      .string()
+      .default("")
+      .description("HTTP webhook 签名密钥；留空表示不校验 X-Signature"),
     reconnectInterval: z.number().default(5000).min(0).step(1).description("断线重连间隔（毫秒）"),
     requestTimeout: z
       .number()

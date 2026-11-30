@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { Duplex } from 'node:stream'
 import WebSocket, { WebSocketServer, type RawData } from 'ws'
 import type { OneBotConfig, OneBotTransportStatus } from './types'
 import type { OneBotActionResponse } from './protocol'
@@ -18,7 +19,10 @@ interface OneBotActionResult {
 }
 
 export interface CredentialResolvers {
+  /** Outbound token for forward WebSocket and the HTTP API. */
   accessToken(): Promise<string | undefined>
+  /** Inbound token the reverse WebSocket peer must present. */
+  reverseAccessToken(): Promise<string | undefined>
   webhookSecret(): Promise<string | undefined>
 }
 
@@ -40,6 +44,20 @@ function isLoopbackHost(host: string): boolean {
     normalized === '::1' ||
     normalized === '[::1]'
   )
+}
+
+/**
+ * Role declared by a reverse WebSocket handshake.
+ * OneBot v11 expects `X-Client-Role`, but clients that omit it send one
+ * connection carrying both API calls and events: treat that as Universal.
+ */
+function roleOf(header: string | string[] | undefined): 'API' | 'Event' | 'Universal' | undefined {
+  const value = Array.isArray(header) ? header[0] : header
+  const normalized = value?.trim().toLowerCase() ?? ''
+  if (normalized === '' || normalized === 'universal') return 'Universal'
+  if (normalized === 'api') return 'API'
+  if (normalized === 'event') return 'Event'
+  return undefined
 }
 
 function rawText(data: RawData): string {
@@ -228,7 +246,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
   private async openServer(generation: number, mode: 'reverse-ws' | 'http'): Promise<void> {
     const config = this.source()
     const [token, secret] = await Promise.all([
-      this.credentials.accessToken(),
+      this.credentials.reverseAccessToken(),
       this.credentials.webhookSecret()
     ])
     if (!isLoopbackHost(config.listenHost)) {
@@ -255,22 +273,20 @@ export class OneBotTransportRuntime implements OneBotTransport {
       const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_EVENT_BYTES })
       this.wsServer = wsServer
       server.on('upgrade', (request, socket, head) => {
-        if (
-          new URL(request.url ?? '/', 'http://localhost').pathname !== path ||
-          !this.authorized(request, token)
-        ) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
-          socket.destroy()
+        if (new URL(request.url ?? '/', 'http://localhost').pathname !== path) {
+          this.rejectUpgrade(socket, 404, `reverse WebSocket rejected: path must be ${path}`)
           return
         }
-        const role = request.headers['x-client-role']
-        const selfId = request.headers['x-self-id']
-        if (
-          (role !== 'API' && role !== 'Event' && role !== 'Universal') ||
-          typeof selfId !== 'string'
-        ) {
-          socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
-          socket.destroy()
+        if (!this.authorized(request, token)) {
+          this.rejectUpgrade(socket, 401, 'reverse WebSocket rejected: access token mismatch')
+          return
+        }
+        // OneBot v11 asks for X-Client-Role/X-Self-ID, but clients exist that
+        // send neither: a missing role means one Universal socket, a missing
+        // self id is filled in from the first event.
+        const role = roleOf(request.headers['x-client-role'])
+        if (role === undefined) {
+          this.rejectUpgrade(socket, 400, 'reverse WebSocket rejected: invalid X-Client-Role')
           return
         }
         wsServer.handleUpgrade(request, socket, head, (webSocket) =>
@@ -313,9 +329,31 @@ export class OneBotTransportRuntime implements OneBotTransport {
     })
   }
 
+  /** Close a handshake that cannot be accepted, keeping the reason on the status page. */
+  private rejectUpgrade(socket: Duplex, status: number, reason: string): void {
+    this.note(reason)
+    this.logger.warn(`onebot: ${reason}`)
+    socket.write(`HTTP/1.1 ${status} Rejected\r\n\r\n`)
+    socket.destroy()
+  }
+
   private authorized(request: IncomingMessage, token: string | undefined): boolean {
     if (token === undefined) return true
-    return request.headers.authorization === `Bearer ${token}`
+    // OneBot implementations differ: `Bearer <token>`, another scheme, the
+    // bare token, a dedicated header, or a query parameter. Accept any of them.
+    const header = request.headers.authorization
+    const raw = Array.isArray(header) ? header[0] : header
+    const alternate = request.headers['x-access-token']
+    const query = new URL(request.url ?? '/', 'http://localhost').searchParams.get('access_token')
+    const candidates = [raw, Array.isArray(alternate) ? alternate[0] : alternate, query].flatMap(
+      (value) => {
+        const trimmed = value?.trim() ?? ''
+        if (trimmed === '') return []
+        const space = trimmed.indexOf(' ')
+        return space === -1 ? [trimmed] : [trimmed, trimmed.slice(space + 1).trim()]
+      }
+    )
+    return candidates.some((value) => value === token)
   }
 
   private async webhook(
