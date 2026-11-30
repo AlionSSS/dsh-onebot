@@ -150,6 +150,9 @@ await test("only short controls sit beside their label", () => {
     "heartbeatTimeout",
     "commandPrefix",
     "model",
+    "segmentedReplyMaxChars",
+    "segmentedReplyMinInterval",
+    "segmentedReplyMaxInterval",
     "userAccessMode",
     "groupAccessMode",
     "reconnectInterval",
@@ -196,6 +199,18 @@ await test("numbers must be integers inside their range", () => {
 await test("line fields trim, drop blanks and deduplicate", () => {
   assert.deepEqual(parseValue(fieldOf("groupKeywords"), " 小忆 \n\n 小忆 \nbot "), ["小忆", "bot"])
   assert.deepEqual(parseValue(fieldOf("imageHosts"), ""), [])
+})
+
+await test("the persona paragraph keeps its text verbatim", () => {
+  const row = fieldOf("persona")
+  const text = "你是一只鲸鱼娘。\n每次最多说 3 句话。"
+  assert.equal(Config.dict.persona.meta.default, "")
+  assert.equal(row.kind, "paragraph")
+  assert.equal(parseValue(row, text), text)
+  assert.equal(parseValue(row, ""), "")
+  assert.equal(formatValue(row, text), text)
+  assert.equal(changed(row, text, "旧人格"), true)
+  assert.equal(changed(row, text, text), false)
 })
 
 await test("enum fields accept only their own ids", () => {

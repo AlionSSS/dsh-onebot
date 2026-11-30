@@ -27,8 +27,10 @@ await test("DSH settings update reconnects transport and an existing session res
   })
   await Promise.all([once(upstream, "listening"), once(replacement, "listening")])
   const calls = []
+  const promptSections = []
   let inbound
   let followups = 0
+  let replyText = "received"
   let sessionEvents = []
   const offered = new Set()
   let offeredDuringTurn = []
@@ -39,7 +41,12 @@ await test("DSH settings update reconnects transport and an existing session res
   const mount = (options, id) => {
     calls.push(id)
     const agentCtx = new Context()
-    agentCtx.provide("systemPrompt", { context() {} })
+    agentCtx.provide("systemPrompt", {
+      context() {},
+      section(section) {
+        promptSections.push(section)
+      }
+    })
     agentCtx.provide("tools", {
       register(tool) {
         offered.add(tool.name)
@@ -60,7 +67,7 @@ await test("DSH settings update reconnects transport and an existing session res
           // The agent's own final text, exactly what the host would log.
           sessionEvents = [{
             type: "assistant/message",
-            data: { message: { content: [{ type: "text", text: "received" }] } }
+            data: { message: { content: [{ type: "text", text: replyText }] } }
           }]
         }
       },
@@ -126,7 +133,7 @@ await test("DSH settings update reconnects transport and an existing session res
   await ctx.loader.create({
     id: "custom-onebot",
     name: "./lib/index.js",
-    config: { url: `ws://127.0.0.1:${upstream.address().port}` }
+    config: { url: `ws://127.0.0.1:${upstream.address().port}`, persona: "测试人格" }
   })
   await ctx.loader.await()
   entry = [...ctx.loader.entries()].find((row) => row.options.id === "custom-onebot")
@@ -274,6 +281,11 @@ await test("DSH settings update reconnects transport and an existing session res
 
   const action = await nextReply(123)
   assert.deepEqual(calls, [sessionId])
+  const persona = promptSections.find((section) => section.name === "onebot:persona")
+  assert.ok(persona, "the configured persona is a scoped system prompt section")
+  assert.equal(persona.order, 10201)
+  assert.equal(persona.interpolate, false)
+  assert.equal(persona.text(), "测试人格")
   assert.equal(inbound.source.kind, "onebot")
   assert.deepEqual(inbound.content, [{ type: "text", text: "hello" }])
   assert.equal(action.action, "send_private_msg")
@@ -386,6 +398,53 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.deepEqual(request.params.message, [{ type: "text", data: { text: "received" } }])
     reply(request, ok(461))
     off()
+  })
+
+  await t.test("segmented replies send one message per part and quote only the first", async () => {
+    await ctx.settings.update("custom-onebot", {
+      segmentedReply: true,
+      segmentedReplyMinInterval: 0,
+      segmentedReplyMaxInterval: 0
+    })
+    replyText = "第一句。第二句！"
+    try {
+      const firstFrame = new Promise((resolve) =>
+        newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+      )
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 7,
+        message_id: 800,
+        time: 30,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " 你怎么看" } }
+        ]
+      })
+      const first = await firstFrame
+      assert.deepEqual(first.params.message, [
+        { type: "reply", data: { id: "800" } },
+        { type: "text", data: { text: "第一句。" } }
+      ])
+      const secondFrame = new Promise((resolve) =>
+        newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+      )
+      reply(first, ok(800))
+      const second = await secondFrame
+      assert.deepEqual(second.params.message, [{ type: "text", data: { text: "第二句！" } }])
+      reply(second, ok(801))
+    } finally {
+      replyText = "received"
+      await ctx.settings.update("custom-onebot", {
+        segmentedReply: false,
+        segmentedReplyMinInterval: 1500,
+        segmentedReplyMaxInterval: 3500
+      })
+    }
   })
 
   await t.test("an unaddressed group message reaches the next member's turn", async () => {

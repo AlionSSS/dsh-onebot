@@ -1,5 +1,6 @@
 import z from "@deepseek-ai/schemastery"
 import type { Volatile } from "@deepseek-ai/cordis"
+import { defaultSegmentedReplyPattern } from "./protocol"
 import type { OneBotConfig } from "./types"
 
 export const Config: z<Volatile<OneBotConfig>> = z
@@ -43,6 +44,33 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .step(1)
       .description("心跳超时（毫秒，0 表示禁用）"),
     commandPrefix: z.string().default("").description("命令前缀（留空表示不启用前缀门控）"),
+    persona: z
+      .string()
+      .default("")
+      .description("人格提示词（追加到该机器人的系统提示词；留空表示不注入）"),
+    segmentedReply: z.boolean().default(false).description("把最终回复拆成多条消息依次发送"),
+    segmentedReplyPattern: z
+      .string()
+      .default(defaultSegmentedReplyPattern)
+      .description("分段正则：匹配到的片段作为每条消息；匹配间的文本会被丢弃"),
+    segmentedReplyMaxChars: z
+      .number()
+      .default(150)
+      .min(0)
+      .step(1)
+      .description("分段字数上限：只有字数小于该值的回复才会分段"),
+    segmentedReplyMinInterval: z
+      .number()
+      .default(1500)
+      .min(0)
+      .step(1)
+      .description("相邻两段随机间隔的下限（毫秒）"),
+    segmentedReplyMaxInterval: z
+      .number()
+      .default(3500)
+      .min(0)
+      .step(1)
+      .description("相邻两段随机间隔的上限（毫秒）"),
     modelProvider: z
       .string()
       .default("")

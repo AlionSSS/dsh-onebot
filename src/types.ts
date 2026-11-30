@@ -104,6 +104,18 @@ export interface OneBotConfig {
   requestTimeout: number
   heartbeatTimeout: number
   commandPrefix: string
+  /** Persona appended to this bot's system prompt; blank leaves it out. */
+  persona: string
+  /** Send one final reply as several messages split by {@link segmentedReplyPattern}. */
+  segmentedReply: boolean
+  /** Regex whose matches become the reply parts; text between matches is dropped. */
+  segmentedReplyPattern: string
+  /** Longest reply (in characters) still eligible for segmentation; at or above it stays whole. */
+  segmentedReplyMaxChars: number
+  /** Shortest randomized pause between two parts, in milliseconds. */
+  segmentedReplyMinInterval: number
+  /** Longest randomized pause between two parts, in milliseconds. */
+  segmentedReplyMaxInterval: number
   /** DSH provider route for this bot; empty means inherit the current DSH default. */
   modelProvider: string
   /** DSH model id for this bot; empty means inherit the current DSH default. */

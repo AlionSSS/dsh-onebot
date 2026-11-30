@@ -23,6 +23,7 @@ import {
   commandAllowed,
   replyAllowed,
   replySegments,
+  segmentedReplyParts,
   senderLabel,
   sessionKey,
   type OneBotMessageEvent
@@ -512,6 +513,14 @@ export class OneBotClient {
       setupScope = agentCtx
       const selected: ModelSelectionRef = { current: selection, assembled: undefined }
       installModelSelection(agentCtx, selected)
+      // The persona is per-bot configuration, so it is a scoped section read on every
+      // assembly: saving a new value applies from the next message without a new session.
+      agentCtx.systemPrompt.section({
+        name: "onebot:persona",
+        order: 10201,
+        text: () => this.source().persona.trim(),
+        interpolate: false
+      })
       // A group session is shared by every member, so its source stays generic;
       // each inbound message carries its own sender prefix instead.
       const scope =
@@ -653,8 +662,27 @@ export class OneBotClient {
     await this.rewriteReply(draft, event)
     const reply = replyDraft(draft)
     if (reply === undefined) return
-    const segments = replySegments(event, reply, draft.quote === true)
-    await this.sendReply(event, segments, true, turn)
+    const parts =
+      reply.text === undefined
+        ? undefined
+        : segmentedReplyParts(reply.text, this.source())
+    if (parts === undefined) {
+      const segments = replySegments(event, reply, draft.quote === true)
+      await this.sendReply(event, segments, true, turn)
+      return
+    }
+    for (const [index, part] of parts.entries()) {
+      if (this.stopped || turn?.invalidated?.aborted) return
+      const last = index === parts.length - 1
+      const segments = replySegments(
+        event,
+        { text: part, images: last ? reply.images : [] },
+        // Only the first part quotes the message being answered.
+        index === 0 && draft.quote === true
+      )
+      await this.sendReply(event, segments, true, turn)
+      if (!last) await this.pause(this.replyInterval(), turn?.invalidated)
+    }
   }
 
   /**
@@ -701,6 +729,31 @@ export class OneBotClient {
         `onebot: context strip failed: ${error instanceof Error ? error.message : String(error)}`
       )
     }
+  }
+
+  /** Randomized wait between two segmented parts, bounded by configuration. */
+  private replyInterval(): number {
+    const { segmentedReplyMinInterval: min, segmentedReplyMaxInterval: max } = this.source()
+    const low = Math.max(0, Math.min(min, max))
+    const high = Math.max(0, Math.max(min, max))
+    return low + Math.random() * (high - low)
+  }
+
+  /** Wait between reply parts; an aborted turn resolves immediately. */
+  private pause(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal?.aborted === true) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, ms)
+      const onAbort = () => {
+        clearTimeout(timer)
+        finish()
+      }
+      function finish() {
+        signal?.removeEventListener("abort", onAbort)
+        resolve()
+      }
+      signal?.addEventListener("abort", onAbort, { once: true })
+    })
   }
 
   private async sendReply(

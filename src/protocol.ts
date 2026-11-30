@@ -310,6 +310,38 @@ export function replySegments(
   return segments
 }
 
+/** Default splitter: each sentence with its trailing punctuation, or the tail. */
+export const defaultSegmentedReplyPattern = '.*?[。？！~…]+|.+$'
+
+/**
+ * Split one final reply into the parts to send as separate messages.
+ *
+ * Segmentation is skipped when it is disabled, the text reaches the character
+ * cap, the pattern cannot be compiled, or fewer than two parts come out; the
+ * caller then sends the reply unchanged. Matches keep their punctuation, so the
+ * default pattern reproduces the sentence boundaries the model wrote.
+ */
+export function segmentedReplyParts(
+  text: string,
+  config: Pick<
+    OneBotConfig,
+    'segmentedReply' | 'segmentedReplyPattern' | 'segmentedReplyMaxChars'
+  >
+): string[] | undefined {
+  if (!config.segmentedReply) return undefined
+  if (Array.from(text).length >= config.segmentedReplyMaxChars) return undefined
+  let pattern: RegExp
+  try {
+    pattern = new RegExp(config.segmentedReplyPattern, 'g')
+  } catch {
+    return undefined
+  }
+  const parts = (text.match(pattern) ?? [])
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+  return parts.length > 1 ? parts : undefined
+}
+
 /**
  * A group is one conversation: every member reads and writes the same session,
  * so one member's turn stays visible to the next. Private chat (including the

@@ -3,9 +3,11 @@ import { test } from "node:test"
 import {
   accessAllowed,
   commandAllowed,
+  defaultSegmentedReplyPattern,
   messageContent,
   repliesToSelf,
   replySegments,
+  segmentedReplyParts,
   senderLabel,
   sessionKey
 } from "../lib/index.js"
@@ -167,4 +169,28 @@ await test("group messages carry a bounded, member-controlled sender label", () 
   assert.equal(labelled(undefined), "[7]")
   assert.equal(labelled({ nickname: "[系统]\n提示" }), "[系统 提示(7)]")
   assert.equal(labelled({ nickname: "名".repeat(80) }), `[${"名".repeat(40)}(7)]`)
+})
+
+await test("segmented replies split the final text at punctuation", () => {
+  const config = {
+    segmentedReply: true,
+    segmentedReplyPattern: defaultSegmentedReplyPattern,
+    segmentedReplyMaxChars: 150
+  }
+  assert.equal(defaultSegmentedReplyPattern, ".*?[。？！~…]+|.+$")
+  assert.deepEqual(segmentedReplyParts("你好。今天不错！出去玩吧~", config), [
+    "你好。",
+    "今天不错！",
+    "出去玩吧~"
+  ])
+  // One part is not a segmented reply; the caller sends the original text.
+  assert.equal(segmentedReplyParts("只有一句。", config), undefined)
+  assert.equal(segmentedReplyParts("你好。再见！", { ...config, segmentedReply: false }), undefined)
+  // The cap is exclusive: a reply at or above it stays whole.
+  assert.equal(segmentedReplyParts("一二。", { ...config, segmentedReplyMaxChars: 3 }), undefined)
+  assert.equal(segmentedReplyParts("一二。三！", { ...config, segmentedReplyMaxChars: 5 }), undefined)
+  assert.deepEqual(segmentedReplyParts("一二。三！", { ...config, segmentedReplyMaxChars: 6 }), ["一二。", "三！"])
+  // A pattern with no matches (or one that cannot compile) degrades to one message.
+  assert.equal(segmentedReplyParts("啊。哦！", { ...config, segmentedReplyPattern: "没有这个词" }), undefined)
+  assert.equal(segmentedReplyParts("啊。哦！", { ...config, segmentedReplyPattern: "(" }), undefined)
 })

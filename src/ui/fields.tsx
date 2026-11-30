@@ -228,10 +228,10 @@ export function FieldRow(props: FieldRowProps) {
         onChange={props.onChange}
       />
     )
-  } else if (spec.kind === 'lines') {
+  } else if (spec.kind === 'lines' || spec.kind === 'paragraph') {
     control = (
       <textarea
-        rows={4}
+        rows={spec.kind === 'paragraph' ? 5 : 4}
         spellCheck={false}
         aria-label={props.label}
         value={String(props.value)}

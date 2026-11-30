@@ -1,7 +1,7 @@
 import { CONNECTION_FIELDS } from './connection-fields'
 
 /** How one configuration value is edited and rendered. */
-export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'model'
+export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'model' | 'paragraph'
 
 /** Connection modes the transport implements. */
 export type TransportMode = 'forward-ws' | 'reverse-ws'
@@ -80,6 +80,7 @@ export const groups: readonly GroupSpec[] = [
   {
     id: 'reply',
     fields: [
+      { key: 'persona', kind: 'paragraph' },
       { key: 'respondToPrivate', kind: 'boolean' },
       { key: 'respondToGroup', kind: 'boolean' },
       { key: 'quoteReplies', kind: 'boolean' },
@@ -87,7 +88,12 @@ export const groups: readonly GroupSpec[] = [
       { key: 'groupContextEnabled', kind: 'boolean' },
       { key: 'commandPrefix', kind: 'text', inline: true },
       { key: 'groupKeywords', kind: 'lines' },
-      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
+      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] },
+      { key: 'segmentedReply', kind: 'boolean' },
+      { key: 'segmentedReplyPattern', kind: 'text' },
+      { key: 'segmentedReplyMaxChars', kind: 'number', min: 0 },
+      { key: 'segmentedReplyMinInterval', kind: 'number', min: 0 },
+      { key: 'segmentedReplyMaxInterval', kind: 'number', min: 0 }
     ]
   },
   {
@@ -180,6 +186,7 @@ export function parseValue(field: FieldSpec, draft: string | boolean): unknown {
   if (field.kind === 'lines')
     return [...new Set(draft.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))]
   if (field.kind === 'enum') return field.options?.includes(draft) ? draft : undefined
+  if (field.kind === 'paragraph') return draft
   if (field.kind === 'text')
     return field.required === true && draft.trim() === '' ? undefined : draft
   const number = Number(draft.trim())

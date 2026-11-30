@@ -35,6 +35,12 @@ dsh plugin --profile web add dsh-onebot
 | `requestTimeout`    | `30000`                 | action 请求超时（毫秒）              |
 | `heartbeatTimeout`  | `120000`                | 心跳超时（毫秒），`0` 禁用           |
 | `commandPrefix`     | 空                      | 可选前缀；出现时从 prompt 移除       |
+| `persona`           | 空                      | 人格提示词；追加到该机器人的系统提示词，留空不注入 |
+| `segmentedReply`    | `false`                 | 把最终回复拆成多条消息依次发送 |
+| `segmentedReplyPattern` | `.*?[。？！~…]+\|.+$` | 分段正则；匹配到的片段各自成为一条消息 |
+| `segmentedReplyMaxChars` | `150`              | 分段字数上限；只有少于该字数的回复才分段 |
+| `segmentedReplyMinInterval` | `1500`          | 相邻两段随机间隔下限（毫秒） |
+| `segmentedReplyMaxInterval` | `3500`          | 相邻两段随机间隔上限（毫秒） |
 | `respondToPrivate`  | `true`                  | 响应私聊                             |
 | `respondToGroup`    | `true`                  | 响应群聊                             |
 | `quoteReplies`      | `true`                  | 群聊回复是否引用入站消息；私聊始终不引用 |
@@ -55,7 +61,7 @@ dsh plugin --profile web add dsh-onebot
 
 入站图片默认只允许公网地址与代理 fake-IP（`198.18.0.0/15`），用于阻断 SSRF；后者是 Clash/mihomo 等代理的 fake-IP DNS 返回值，拨号只会连到代理本身，由代理按自身规则转发，因此 QQ 等图片域名开箱即用，不需要任何配置。回环、内网、链路本地等真实私有地址仍然拒绝。只有少数环境（如代理使用其他 fake-IP 段）仍被拒绝时，才把该域名填进 `imageHosts`，此时下载只信任名单并跳过地址校验，重定向目标同样必须命中名单。
 
-设置在「设置 → OneBot」分区页里编辑：顶部常驻只读连接状态（连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误；每 3 秒轮询，页面隐藏时暂停），下面是「连接 / 回复行为 / 访问控制 / 高级」四组共 24 个配置项（其中机器人专用模型的供应商与模型合为一个下拉框），保存时一次性提交，带 Host revision 校验。连接组只列出当前连接模式用得上的字段（正向 WS 用地址与出站令牌，反向 WS 用监听三元组与入站令牌），切换模式不会清掉其他模式已保存的值——它们共用同一份配置，只是各自显示自己那一部分。页面还从 `/onebot/api/models` 读取可选模型目录，同样是只读、仅本机同源。
+设置在「设置 → OneBot」分区页里编辑：顶部常驻只读连接状态（连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误；每 3 秒轮询，页面隐藏时暂停），下面是「连接 / 回复行为 / 访问控制 / 高级」四组共 30 个配置项（其中机器人专用模型的供应商与模型合为一个下拉框），保存时一次性提交，带 Host revision 校验。连接组只列出当前连接模式用得上的字段（正向 WS 用地址与出站令牌，反向 WS 用监听三元组与入站令牌），切换模式不会清掉其他模式已保存的值——它们共用同一份配置，只是各自显示自己那一部分。页面还从 `/onebot/api/models` 读取可选模型目录，同样是只读、仅本机同源。
 
 回复发出前会经过 `onebot/reply` 瀑布钩子：宿主插件拿到这一轮的 `draft`，改 `draft.text`、往 `draft.images` 里加图片地址、或者把 `draft.quote` 关掉，再调 `next()` 交给后面的监听者。多个插件按注册顺序叠加，钩子抛错只记日志、回复照常发出；没有最终文本的轮次不会触发钩子，所以插件不能凭空发消息。图片最多 4 张，空白文本与重复地址会被丢掉。
 
@@ -84,6 +90,12 @@ ctx.on('onebot/reply', (draft, event, next) => {
     requestTimeout: 30000
     heartbeatTimeout: 120000
     commandPrefix: ''
+    persona: ''
+    segmentedReply: false
+    segmentedReplyPattern: '.*?[。？！~…]+|.+$'
+    segmentedReplyMaxChars: 150
+    segmentedReplyMinInterval: 1500
+    segmentedReplyMaxInterval: 3500
     respondToPrivate: true
     respondToGroup: true
     quoteReplies: true
@@ -108,6 +120,7 @@ ctx.on('onebot/reply', (draft, event, next) => {
 - 一个群就是一个会话：同群所有成员共用一份上下文，前一人的轮次对后一人可见。每条入站群消息在进入上下文时带 `[群名片或昵称(QQ)]` 前缀，用于区分发言人；私聊（含临时会话）仍按对方各自独立。旧版本把成员 ID 拼进会话键，升级后按成员保存的群会话不再续接。
 - `groupContextEnabled`（默认开启）让未被叫到的群聊消息也进入这份上下文：它们只缓存在内存里，不唤醒模型、不发起请求，在下一次真正需要回复的群聊轮次前作为前文注入。缓存按群隔离，最多保留最近 20 条、30 分钟内的消息，正文合计不超过 2000 字；被交互接口识别为命令的消息不入缓存，进程重启后清空。消息里的图片会在入缓存时就经 attachments 保存为 durable ref，并在前文里以 `[image]` 标记后附带最多 4 张最新的图片块；下载失败只丢图片、保留文本
 - 回复默认使用本轮最终 assistant 文本；群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。宿主插件可以通过 `onebot/reply` 瀑布钩子改写文本、追加图片或调整引用，模型侧没有相应工具。仅在 Agent 本轮进入 idle 后向当前来源发送一次；插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本
+- 开启 `segmentedReply` 后，最终回复文本按 `segmentedReplyPattern` 拆分（默认按句号、问号、感叹号、波浪号、省略号），每个匹配片段单独发送；只有字数小于 `segmentedReplyMaxChars` 的回复才分段。引用入站消息时只有第一段引用；相邻两段之间随机等待 `segmentedReplyMinInterval`–`segmentedReplyMaxInterval` 毫秒，等待期间轮次被作废会立即停止后续分段。图片跟随最后一段发出；会话管理命令的回复不分段
 
 - 入站图片只接受公网 `http(s)` URL 或带媒体类型的 `data:` URL，限制重定向、总下载时间和字节数后经 DSH attachments 保存 durable ref；不读取 OneBot 机器本地路径，单独 `base64://` 因缺少可信媒体类型而拒绝
 

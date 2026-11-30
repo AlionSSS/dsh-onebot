@@ -67,11 +67,13 @@ export { resolveModelSelection, type ModelSelection } from "./model-selection"
 export {
   accessAllowed,
   commandAllowed,
+  defaultSegmentedReplyPattern,
   keywordMatched,
   mentionsSelf,
   messageContent,
   repliesToSelf,
   replySegments,
+  segmentedReplyParts,
   senderLabel,
   sessionKey
 } from "./protocol"
