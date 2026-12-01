@@ -94,6 +94,19 @@ await test("a reply segment carrying the bot as sender wakes the group", () => {
   assert.equal(accessAllowed(reply, base), true)
 })
 
+await test("reply markers show the quoted sender when the platform provides one", () => {
+  const withSender = group([
+    { type: "reply", data: { id: "1546297756", sender_id: "956868301" } },
+    { type: "text", data: { text: " 为什么只回我" } }
+  ])
+  assert.equal(messageContent(withSender), "[reply:956868301] 为什么只回我")
+  const idOnly = group([
+    { type: "reply", data: { id: "1546297756" } },
+    { type: "text", data: { text: " hi" } }
+  ])
+  assert.equal(messageContent(idOnly), "[reply:1546297756] hi")
+})
+
 await test("configured group keywords wake the group", () => {
   const config = { ...base, groupKeywords: ["小忆", "bot"] }
   assert.equal(accessAllowed(group("小忆在吗"), config), true)

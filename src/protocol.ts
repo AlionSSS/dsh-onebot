@@ -166,6 +166,17 @@ export function mentionsSelf(event: OneBotMessageEvent): boolean {
   )
 }
 
+function replySenderId(data: Readonly<Record<string, unknown>>): OneBotId | undefined {
+  // Implementations attach the quoted sender to the reply segment in different
+  // shapes; a bare message id cannot identify who was quoted.
+  const sender = data.sender_id ?? data.user_id ?? data.sender ?? data.qq
+  const id =
+    sender !== null && typeof sender === 'object' && 'user_id' in sender
+      ? (sender as { user_id?: unknown }).user_id
+      : sender
+  return isId(id) ? id : undefined
+}
+
 function segmentContent(segment: OneBotSegment, selfId: string): string {
   if (segment.type === 'text' && typeof segment.data.text === 'string') return segment.data.text
   if (segment.type === 'at') {
@@ -174,7 +185,11 @@ function segmentContent(segment: OneBotSegment, selfId: string): string {
     if (String(qq) === selfId) return ''
     return qq === 'all' ? '[mention:all]' : `[mention:${String(qq)}]`
   }
-  if (segment.type === 'reply' && isId(segment.data.id)) return `[reply:${String(segment.data.id)}]`
+  if (segment.type === 'reply') {
+    const sender = replySenderId(segment.data)
+    if (sender !== undefined) return `[reply:${String(sender)}]`
+    if (isId(segment.data.id)) return `[reply:${String(segment.data.id)}]`
+  }
   if (segment.type === 'face' && isId(segment.data.id)) return `[face:${String(segment.data.id)}]`
   if (segment.type === 'record') return '[audio]'
   if (segment.type === 'video') return '[video]'
@@ -231,14 +246,8 @@ export function repliesToSelf(
     const id = segment.data.id
     if ((typeof id === 'string' || typeof id === 'number') && sentMessageIds.has(String(id)))
       return true
-    const sender = segment.data.sender_id ?? segment.data.user_id ?? segment.data.sender
-    const senderId =
-      sender !== null && typeof sender === 'object' && 'user_id' in sender
-        ? (sender as { user_id?: unknown }).user_id
-        : sender
-    return typeof senderId === 'string' || typeof senderId === 'number'
-      ? String(senderId) === selfId
-      : false
+    const sender = replySenderId(segment.data)
+    return sender !== undefined && String(sender) === selfId
   })
 }
 
