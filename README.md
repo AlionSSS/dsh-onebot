@@ -58,13 +58,13 @@ dsh plugin --profile web add dsh-onebot
 ## 开发
 
 ```powershell
-yarn install
-yarn lint
-yarn build
-yarn test
+npm install
+npm run lint
+npm run build
+npm test
 ```
 
-`yarn test` 会在构建后使用真实 DSH Loader、SettingsForms、本地 HTTP 与模拟 OneBot WebSocket，验证配置保存、连接切换、已有会话恢复/回复，以及观察者的入站与回执交接。Agent 和持久化服务使用隔离测试替身，不请求真实模型。
+`npm test` 会在构建后使用真实 DSH Loader、SettingsForms、本地 HTTP 与模拟 OneBot WebSocket，验证配置保存、连接切换、已有会话恢复/回复，以及观察者的入站与回执交接。Agent 和持久化服务使用隔离测试替身，不请求真实模型。
 
 ## 许可证
 
