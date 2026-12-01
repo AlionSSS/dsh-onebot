@@ -17,7 +17,7 @@
 
 ## 安装
 
-要求 DSH `^0.2.1-rc.2`（开发与验证基于该版本）。仍在使用 DSH `0.1.0-rc.6` 时请安装 1.3.0。
+要求 DSH `^0.2.1-rc.2`（开发与验证基于该版本）。
 
 ### 方式一：插件管理（推荐）
 
@@ -35,7 +35,7 @@ https://github.com/AlionSSS/dsh-onebot
 dsh plugin --profile web add dsh-onebot
 ```
 
-桌面版把 `--profile web` 换成 `--profile desktop`。1.4.0 起已声明正确的版本依赖，无需 `allow-version` 豁免。
+桌面版把 `--profile web` 换成 `--profile desktop`。
 
 ## 快速开始
 
