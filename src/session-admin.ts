@@ -113,12 +113,23 @@ interface ContentBlockLike {
 function textOfBlocks(blocks: unknown): string {
   if (!Array.isArray(blocks)) return ""
   const parts: string[] = []
+  // Group history already lists its images as [image] markers inside the context
+  // text, so the matching image blocks must not add a second placeholder.
+  let contextImages = 0
   for (const raw of blocks) {
     if (raw === null || typeof raw !== "object") continue
     const block = raw as ContentBlockLike
-    if (block.type === "text" && typeof block.text === "string") parts.push(block.text)
-    else if (block.type === "image") parts.push("[图片]")
-    else if (block.type === "file") parts.push("[文件]")
+    if (block.type === "text" && typeof block.text === "string") {
+      parts.push(block.text)
+      if (block.text.includes("--- BEGIN CONTEXT ---"))
+        contextImages = (block.text.match(/\[image\]/g) ?? []).length
+    } else if (block.type === "image") {
+      if (contextImages > 0) {
+        contextImages -= 1
+        continue
+      }
+      parts.push("[图片]")
+    } else if (block.type === "file") parts.push("[文件]")
   }
   return parts.join(" ").trim()
 }

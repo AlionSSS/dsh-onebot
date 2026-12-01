@@ -28,6 +28,19 @@ type Draft = Record<string, string | boolean>
 
 type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
 
+/** The main-column OneBot page: the settings body inside the panel's own scroll area. */
+export function OneBotPanelPage(props: { t: any; settings: SettingsController }) {
+  return (
+    <section style={styles.panel}>
+      <div style={styles.panelScroll}>
+        <div style={styles.panelContent}>
+          <OneBotSettingsPage {...props} />
+        </div>
+      </div>
+    </section>
+  )
+}
+
 /** The OneBot settings section: live status on top, five editable groups below. */
 export function OneBotSettingsPage(props: { t: any; settings: SettingsController }) {
   const { t, settings } = props

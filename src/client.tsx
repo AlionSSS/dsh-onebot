@@ -1,7 +1,7 @@
-import { bindRuntime } from './ui/runtime'
+import { bindRuntime, React, ui } from './ui/runtime'
 import { createSettingsController } from './ui/controller'
 import { en, zh } from './ui/i18n'
-import { OneBotSettingsPage } from './ui/page'
+import { OneBotPanelPage } from './ui/page'
 
 type ClientRequire = (id: string) => any
 
@@ -17,6 +17,13 @@ interface ClientModuleWindow extends Window {
 const NS = 'onebot.settings'
 /** Read-only status route the page polls; configuration writes go through configForms. */
 const ENDPOINT = '/onebot/api'
+/** Identity shared by the sidebar entry and the main panel it opens. */
+const PANEL_ID = 'onebot'
+
+/** The sidebar's OneBot row icon; the sidebar owns the button, label, and selected state. */
+function OneBotPanelIcon({ size }: { size: number }) {
+  return <ui.IconLinkOutlineRegular size={size} />
+}
 
 ;(window as unknown as ClientModuleWindow).__ModuleLoader__.load({
   id: 'dsh-onebot',
@@ -31,22 +38,38 @@ const ENDPOINT = '/onebot/api'
       // The form is the Host's own `onebot` entry: schema validation, revision
       // fencing and read-only detection all stay on the Host side.
       const settings = createSettingsController(ctx.configForms, ENDPOINT)
+      // The configuration page is a global panel: the sidebar row selects it
+      // and the main column renders it, so it no longer hides inside Settings.
       ctx.effect(
         () =>
-          ctx.slots.inject('settings.section', () =>
+          ctx.slots.inject('main', () =>
             ctx.slots.register(
               {
-                name: 'settings.section',
-                id: 'onebot',
-                order: 20,
-                label: () => t('nav'),
+                name: 'main',
+                key: PANEL_ID,
                 locale: NS,
                 inject: () => ({ settings })
               },
-              OneBotSettingsPage
+              OneBotPanelPage
             )
           ),
-        'onebot: settings section'
+        'onebot: main panel'
+      )
+      ctx.effect(
+        () =>
+          ctx.slots.inject('sidebar.panellist', () =>
+            ctx.slots.register(
+              {
+                name: 'sidebar.panellist',
+                id: PANEL_ID,
+                order: 20,
+                locale: NS,
+                label: () => t('nav')
+              },
+              OneBotPanelIcon
+            )
+          ),
+        'onebot: sidebar panel'
       )
     }
     return { inject: ['slots', 'locale', 'configForms'], apply }

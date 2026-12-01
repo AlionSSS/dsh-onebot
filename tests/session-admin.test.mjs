@@ -66,6 +66,26 @@ await test("the transcript hides replaced context and tool-only turns", () => {
   ])
 })
 
+await test("context images do not repeat their [image] marker", () => {
+  const items = transcriptOf([
+    {
+      type: "user/message",
+      seq: 0,
+      time: 1,
+      data: {
+        content: [
+          { type: "text", text: "[9/08:00:21]: 图里是什么" },
+          { type: "text", text: "\\n<system_reminder>\\nBelow are earlier messages.\\n--- BEGIN CONTEXT ---\\n[7/08:00:05]: [image]\\n--- END CONTEXT ---\\n</system_reminder>\\n" },
+          { type: "image" }
+        ]
+      }
+    }
+  ])
+  assert.equal(items.length, 1)
+  assert.ok(items[0].text.includes("[7/08:00:05]: [image]"))
+  assert.equal(items[0].text.includes("[图片]"), false)
+})
+
 await test("a rewritten question keeps its place before the answer", () => {
   // The host writes the context-carrying copy of a user message after the reply,
   // so sorting by the raw event seq would put the answer above the question.

@@ -20,6 +20,26 @@ const controlFill = {
 } as const
 
 export const styles = {
+  /** The main-column page frame: full height, its own scroll viewport. */
+  panel: {
+    display: 'flex',
+    flexDirection: 'column',
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    background: 'var(--dsw-alias-bg-base)'
+  } as const,
+  panelScroll: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto'
+  } as const,
+  /** Matches the Plugins and Automation pages: a centred 960px column. */
+  panelContent: {
+    maxWidth: 960,
+    margin: '0 auto',
+    padding: '28px 24px 48px'
+  } as const,
   page: {
     display: 'flex',
     flexDirection: 'column',
