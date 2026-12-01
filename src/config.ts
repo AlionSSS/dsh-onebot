@@ -48,6 +48,10 @@ export const Config: z<Volatile<OneBotConfig>> = z
       .string()
       .default("")
       .description("人格提示词（追加到该机器人的系统提示词；留空表示不注入）"),
+    timeAwareness: z
+      .boolean()
+      .default(true)
+      .description("在用户消息后附加发送者身份、当前日期时间与星期的 system_reminder"),
     segmentedReply: z.boolean().default(false).description("把最终回复拆成多条消息依次发送"),
     segmentedReplyPattern: z
       .string()

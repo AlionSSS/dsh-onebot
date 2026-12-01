@@ -216,11 +216,20 @@ export function messageText(event: OneBotMessageEvent): string {
     .trim()
 }
 
-export function messageContent(event: OneBotMessageEvent, stripPrefix = ''): string {
+export function quotedMessageId(event: OneBotMessageEvent): string | undefined {
+  for (const segment of messageSegments(event)) {
+    if (segment.type === 'reply' && isId(segment.data.id)) return String(segment.data.id)
+  }
+  return undefined
+}
+
+export function messageContent(event: OneBotMessageEvent, stripPrefix = '', skipReply = false): string {
   const selfId = String(event.self_id)
   let remaining = stripPrefix
   const content = messageSegments(event)
     .map((segment) => {
+      // A quoted message is rendered as its own block, so its id marker is dropped here.
+      if (segment.type === 'reply' && skipReply) return ''
       if (segment.type !== 'text' || typeof segment.data.text !== 'string')
         return segmentContent(segment, selfId)
       const remove = Math.min(remaining.length, segment.data.text.length)
@@ -383,7 +392,7 @@ const senderLabelMaxChars = 40
  * attribute each turn. Nicknames are member-controlled text: control characters
  * are dropped, brackets removed, and the length capped.
  */
-export function senderLabel(event: OneBotMessageEvent): string {
+export function senderName(event: OneBotMessageEvent): string {
   const sender = event.raw.sender
   const raw =
     isRecord(sender) && typeof sender.card === 'string' && sender.card.trim() !== ''
@@ -391,11 +400,15 @@ export function senderLabel(event: OneBotMessageEvent): string {
       : isRecord(sender) && typeof sender.nickname === 'string'
         ? sender.nickname
         : ''
-  const name = raw
+  return raw
     .replace(/\p{Cc}+/gu, ' ')
     .replace(/[[\]]/g, '')
     .trim()
     .slice(0, senderLabelMaxChars)
+}
+
+export function senderLabel(event: OneBotMessageEvent): string {
+  const name = senderName(event)
   const userId = String(event.user_id)
   return name === '' ? `[${userId}]` : `[${name}(${userId})]`
 }

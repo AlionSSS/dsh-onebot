@@ -71,6 +71,7 @@ export {
   keywordMatched,
   mentionsSelf,
   messageContent,
+  quotedMessageId,
   repliesToSelf,
   replySegments,
   segmentedReplyParts,

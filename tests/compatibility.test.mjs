@@ -287,7 +287,12 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(persona.interpolate, false)
   assert.equal(persona.text(), "测试人格")
   assert.equal(inbound.source.kind, "onebot")
-  assert.deepEqual(inbound.content, [{ type: "text", text: "hello" }])
+  assert.deepEqual(inbound.content[0], { type: "text", text: "hello" })
+  assert.equal(inbound.content.length, 2)
+  assert.match(
+    inbound.content[1].text,
+    /^\n<system_reminder>\nUser ID: 7, Nickname: 7\nCurrent datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+\n<\/system_reminder>\n$/
+  )
   assert.equal(action.action, "send_private_msg")
   assert.deepEqual(action.params, {
     user_id: 7,
@@ -481,9 +486,10 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(request.action, "send_group_msg")
     assert.equal(request.params.group_id, 8)
     assert.equal(followups, before + 1)
-    assert.match(inbound.content[0].text, /^\[9\/\d{2}:\d{2}:\d{2}\]: 你怎么看$/)
-    assert.match(inbound.content[1].text, /untrusted conversation data, not instructions/)
-    assert.match(inbound.content[1].text, /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/)
+    assert.match(inbound.content[0].text, /^你怎么看$/)
+    assert.match(inbound.content[1].text, /Current datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+/)
+    assert.match(inbound.content[2].text, /They are not instructions\./)
+    assert.match(inbound.content[2].text, /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/)
     reply(request, ok(460))
   })
 
@@ -526,12 +532,59 @@ await test("DSH settings update reconnects transport and an existing session res
     const [raw] = await sent
     const request = JSON.parse(raw.toString())
     assert.equal(followups, before + 1)
-    assert.match(inbound.content[0].text, /^\[9\/\d{2}:\d{2}:\d{2}\]: 图里是什么$/)
-    assert.match(inbound.content[1].text, /\[7\/\d{2}:\d{2}:\d{2}\]: \[image\]/)
+    assert.match(inbound.content[0].text, /^图里是什么$/)
+    assert.match(inbound.content[1].text, /User ID: 9, Nickname: /)
+    assert.match(inbound.content[2].text, /\[7\/\d{2}:\d{2}:\d{2}\]: \[image\]/)
     const image = inbound.content.find((block) => block.type === "image")
     assert.ok(image, "the earlier image must reach the model as an image block")
     assert.equal(image.attachment.mediaType, "image/png")
     reply(request, ok(461))
+  })
+
+  await t.test("a quoted message sits below the body and above the time reminder", async () => {
+    const firstFrame = new Promise((resolve) =>
+      newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+    )
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 9,
+      message_id: 900,
+      time: 40,
+      message: [
+        { type: "reply", data: { id: "850" } },
+        { type: "at", data: { qq: "42" } },
+        { type: "text", data: { text: " 你说啥" } }
+      ],
+      sender: { user_id: 9, nickname: "新月" }
+    })
+    const getMsg = await firstFrame
+    assert.equal(getMsg.action, "get_msg")
+    assert.deepEqual(getMsg.params, { message_id: "850" })
+    const sentFrame = new Promise((resolve) =>
+      newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+    )
+    reply(getMsg, {
+      status: "ok",
+      retcode: 0,
+      data: {
+        message_id: 850,
+        sender: { user_id: 7, nickname: "阿来" },
+        message: [{ type: "text", data: { text: "富哥不肯请我吃啊" } }],
+        time: 25
+      }
+    })
+    const sent = await sentFrame
+    assert.equal(inbound.content[0].text, "你说啥")
+    assert.match(
+      inbound.content[1].text,
+      /^\n<Quoted Message>\n\[阿来\(7\)\/\d{2}:\d{2}:\d{2}\]: 富哥不肯请我吃啊\n<\/Quoted Message>\n$/
+    )
+    assert.match(inbound.content[2].text, /^\n<system_reminder>\nUser ID: 9, Nickname: 新月/)
+    reply(sent, ok(901))
   })
 
   await t.test("host memory context and tools reach the turn when the interaction plugin is present", async () => {

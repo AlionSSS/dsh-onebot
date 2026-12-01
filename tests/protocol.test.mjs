@@ -5,6 +5,7 @@ import {
   commandAllowed,
   defaultSegmentedReplyPattern,
   messageContent,
+  quotedMessageId,
   repliesToSelf,
   replySegments,
   segmentedReplyParts,
@@ -105,6 +106,17 @@ await test("reply markers show the quoted sender when the platform provides one"
     { type: "text", data: { text: " hi" } }
   ])
   assert.equal(messageContent(idOnly), "[reply:1546297756] hi")
+})
+
+await test("a quoted message drops its reply id marker when rendered as a block", () => {
+  const quoted = group([
+    { type: "reply", data: { id: "1546297756" } },
+    { type: "text", data: { text: " 断的还连着" } }
+  ])
+  assert.equal(quotedMessageId(quoted), "1546297756")
+  assert.equal(messageContent(quoted), "[reply:1546297756] 断的还连着")
+  assert.equal(messageContent(quoted, "", true), "断的还连着")
+  assert.equal(quotedMessageId(group("plain")), undefined)
 })
 
 await test("configured group keywords wake the group", () => {

@@ -81,19 +81,20 @@ export const groups: readonly GroupSpec[] = [
     id: 'bot',
     fields: [
       { key: 'persona', kind: 'paragraph' },
-      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] }
+      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] },
+      { key: 'respondToPrivate', kind: 'boolean' },
+      { key: 'respondToGroup', kind: 'boolean' },
+      { key: 'groupMentionOnly', kind: 'boolean' },
+      { key: 'groupKeywords', kind: 'lines' },
+      { key: 'timeAwareness', kind: 'boolean' }
     ]
   },
   {
     id: 'reply',
     fields: [
-      { key: 'respondToPrivate', kind: 'boolean' },
-      { key: 'respondToGroup', kind: 'boolean' },
       { key: 'quoteReplies', kind: 'boolean' },
-      { key: 'groupMentionOnly', kind: 'boolean' },
       { key: 'groupContextEnabled', kind: 'boolean' },
       { key: 'commandPrefix', kind: 'text', inline: true },
-      { key: 'groupKeywords', kind: 'lines' },
       { key: 'segmentedReply', kind: 'boolean' },
       { key: 'segmentedReplyPattern', kind: 'text' },
       { key: 'segmentedReplyMaxChars', kind: 'number', min: 0 },
