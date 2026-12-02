@@ -14,7 +14,7 @@ import {
   type FieldSpec,
   type ModelSelectionPair,
   type TransportMode
-} from '../field-schema'
+} from '../config/field-schema'
 import { styles } from './styles'
 import type { ModelCatalogResult, SettingsController } from './controller'
 

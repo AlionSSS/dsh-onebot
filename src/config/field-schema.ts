@@ -1,52 +1,29 @@
 import { CONNECTION_FIELDS } from './connection-fields'
+import type { FieldSpec, TransportMode } from './fields'
 
-/** How one configuration value is edited and rendered. */
-export type FieldKind = 'text' | 'number' | 'boolean' | 'lines' | 'enum' | 'model' | 'paragraph'
-
-/** Connection modes the transport implements. */
-export type TransportMode = 'forward-ws' | 'reverse-ws'
-
-export type GroupId = 'connection' | 'bot' | 'reply' | 'access' | 'advanced'
+export {
+  FIELD_SPECS,
+  fieldOf,
+  groups,
+  type FieldKey,
+  type FieldKind,
+  type FieldSpec,
+  type FieldType,
+  type GroupId,
+  type GroupSpec,
+  type OneBotAccessMode,
+  type OneBotConfig,
+  type OneBotConfigPatch,
+  type OneBotEditableConfig,
+  type OneBotTransportMode,
+  type TransportMode
+} from './fields'
 
 /** A provider/model pair the bot is pinned to; both halves are empty when it inherits. */
 export interface ModelSelectionPair {
   readonly provider: string
   readonly model: string
 }
-
-/** One editable configuration field. */
-export interface FieldSpec {
-  readonly key: string
-  readonly kind: FieldKind
-  /** Smallest accepted integer for {@link FieldKind} `number`. */
-  readonly min?: number
-  /** Largest accepted integer for {@link FieldKind} `number`. */
-  readonly max?: number
-  /** Reject a blank value; text fields are otherwise free to be empty. */
-  readonly required?: boolean
-  /** Accepted ids for {@link FieldKind} `enum`; each id also names its label key. */
-  readonly options?: readonly string[]
-  /** Mask the value like a password until the reader opts to reveal it. */
-  readonly secret?: boolean
-  /** Modes this field matters for; absent means every mode. */
-  readonly modes?: readonly TransportMode[]
-  /** Every configuration key one row writes, when it spans more than one. */
-  readonly keys?: readonly string[]
-  /**
-   * Put the control on the label's right instead of under it. Enums, numbers
-   * and the model picker always do; a short single-line text opts in here.
-   */
-  readonly inline?: boolean
-}
-
-/** One collapsible group of fields. */
-export interface GroupSpec {
-  readonly id: GroupId
-  readonly fields: readonly FieldSpec[]
-}
-
-const transportOptions = ['forward-ws', 'reverse-ws'] as const
-const accessOptions = ['disabled', 'allowlist', 'blocklist'] as const
 
 /** Translation key for one enum id. */
 const optionKeys: Readonly<Record<string, string>> = {
@@ -60,73 +37,6 @@ const optionKeys: Readonly<Record<string, string>> = {
 /** Key the dictionary stores this enum id's label under. */
 export function optionKey(id: string): string {
   return optionKeys[id] ?? id
-}
-
-/** Every field the page edits, in reading order. */
-export const groups: readonly GroupSpec[] = [
-  {
-    id: 'connection',
-    fields: [
-      { key: 'transport', kind: 'enum', options: transportOptions },
-      { key: 'url', kind: 'text', required: true, modes: ['forward-ws'] },
-      { key: 'listenHost', kind: 'text', required: true, inline: true, modes: ['reverse-ws'] },
-      { key: 'listenPort', kind: 'number', min: 1, max: 65535, modes: ['reverse-ws'] },
-      { key: 'listenPath', kind: 'text', required: true, inline: true, modes: ['reverse-ws'] },
-      { key: 'accessToken', kind: 'text', secret: true, modes: ['forward-ws'] },
-      { key: 'reverseAccessToken', kind: 'text', secret: true, modes: ['reverse-ws'] },
-      { key: 'heartbeatTimeout', kind: 'number', min: 0 }
-    ]
-  },
-  {
-    id: 'bot',
-    fields: [
-      { key: 'persona', kind: 'paragraph' },
-      { key: 'model', kind: 'model', keys: ['modelProvider', 'model'] },
-      { key: 'respondToPrivate', kind: 'boolean' },
-      { key: 'respondToGroup', kind: 'boolean' },
-      { key: 'groupMentionOnly', kind: 'boolean' },
-      { key: 'groupKeywords', kind: 'lines' }
-    ]
-  },
-  {
-    id: 'reply',
-    fields: [
-      { key: 'quoteReplies', kind: 'boolean' },
-      { key: 'groupContextEnabled', kind: 'boolean' },
-      { key: 'commandPrefix', kind: 'text', inline: true },
-      { key: 'segmentedReply', kind: 'boolean' },
-      { key: 'segmentedReplyPattern', kind: 'text' },
-      { key: 'segmentedReplyMaxChars', kind: 'number', min: 0 },
-      { key: 'segmentedReplyMinInterval', kind: 'number', min: 0 },
-      { key: 'segmentedReplyMaxInterval', kind: 'number', min: 0 }
-    ]
-  },
-  {
-    id: 'access',
-    fields: [
-      { key: 'userAccessMode', kind: 'enum', options: accessOptions },
-      { key: 'userIds', kind: 'lines' },
-      { key: 'groupAccessMode', kind: 'enum', options: accessOptions },
-      { key: 'groupIds', kind: 'lines' }
-    ]
-  },
-  {
-    id: 'advanced',
-    fields: [
-      { key: 'reconnectInterval', kind: 'number', min: 0, modes: ['forward-ws'] },
-      { key: 'requestTimeout', kind: 'number', min: 1 },
-      { key: 'imageHosts', kind: 'lines' }
-    ]
-  }
-]
-
-const fields = new Map<string, FieldSpec>(
-  groups.flatMap((group) => group.fields.map((field) => [field.key, field] as const))
-)
-
-/** Look up one field's editing rules. */
-export function fieldOf(key: string): FieldSpec | undefined {
-  return fields.get(key)
 }
 
 /** True when saving this field rebuilds the transport. */

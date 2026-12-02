@@ -1,7 +1,8 @@
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools"
 
-export type OneBotTransport = "forward-ws" | "reverse-ws"
-export type OneBotAccessMode = "disabled" | "allowlist" | "blocklist"
+/** Connection modes the adapter implements. */
+export const TRANSPORT_MODES = ["forward-ws", "reverse-ws"] as const
+export type OneBotTransportMode = (typeof TRANSPORT_MODES)[number]
 
 export type OneBotId = string | number
 
@@ -92,59 +93,6 @@ declare module "@deepseek-ai/cordis" {
   }
 }
 
-export interface OneBotConfig {
-  transport: OneBotTransport
-  url: string
-  listenHost: string
-  listenPort: number
-  listenPath: string
-  accessToken: string
-  reverseAccessToken: string
-  reconnectInterval: number
-  requestTimeout: number
-  heartbeatTimeout: number
-  commandPrefix: string
-  /** Persona appended to this bot's system prompt; blank leaves it out. */
-  persona: string
-  /** Send one final reply as several messages split by {@link segmentedReplyPattern}. */
-  segmentedReply: boolean
-  /** Regex whose matches become the reply parts; text between matches is dropped. */
-  segmentedReplyPattern: string
-  /** Longest reply (in characters) still eligible for segmentation; at or above it stays whole. */
-  segmentedReplyMaxChars: number
-  /** Shortest randomized pause between two parts, in milliseconds. */
-  segmentedReplyMinInterval: number
-  /** Longest randomized pause between two parts, in milliseconds. */
-  segmentedReplyMaxInterval: number
-  /** DSH provider route for this bot; empty means inherit the current DSH default. */
-  modelProvider: string
-  /** DSH model id for this bot; empty means inherit the current DSH default. */
-  model: string
-  respondToPrivate: boolean
-  respondToGroup: boolean
-  /** Quote the inbound message on group replies; private replies never quote. */
-  quoteReplies: boolean
-  /** Group chats only answer when addressed: mention, reply to the bot, or a keyword. */
-  groupMentionOnly: boolean
-  /** Carry unaddressed group messages into the next group turn as earlier context. */
-  groupContextEnabled: boolean
-  /**
-   * Optional escape hatch for inbound images. Leave empty normally: proxy fake-IP answers already
-   * pass. Only when a host is still rejected, list it here (exact or subdomain) to trust it
-   * outright and skip the address check.
-   */
-  imageHosts: readonly string[]
-  /** Literal keywords that wake a group chat when groupMentionOnly is true. */
-  groupKeywords: readonly string[]
-  userAccessMode: OneBotAccessMode
-  userIds: readonly string[]
-  groupAccessMode: OneBotAccessMode
-  groupIds: readonly string[]
-}
-
-export type OneBotEditableConfig = OneBotConfig
-export type OneBotConfigPatch = Partial<OneBotConfig>
-
 /** Where the transport stands right now; `idle` means a server mode is listening. */
 export type OneBotConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed"
 
@@ -159,7 +107,7 @@ export interface OneBotTransportStatus {
 
 /** Everything the settings page displays; no configuration values travel back. */
 export interface OneBotStatus extends OneBotTransportStatus {
-  readonly transport: OneBotTransport
+  readonly transport: OneBotTransportMode
   /** Bot account seen on the wire; absent until the first event or reverse handshake. */
   readonly selfId: string | undefined
   /** Group and private conversations currently held in memory. */

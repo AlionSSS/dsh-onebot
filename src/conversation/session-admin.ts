@@ -98,13 +98,6 @@ export function parseOneBotSessionId(id: string): OneBotSessionTarget | undefine
     : { selfId, kind: "private", userId: peer }
 }
 
-/** The group-context bucket a session's reset should forget, when it has one. */
-export function groupContextKeyOf(target: OneBotSessionTarget): string | undefined {
-  return target.kind === "group"
-    ? `onebot:${target.selfId}:group:${target.groupId ?? ""}`
-    : undefined
-}
-
 interface ContentBlockLike {
   readonly type?: unknown
   readonly text?: unknown

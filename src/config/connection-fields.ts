@@ -1,4 +1,4 @@
-import type { OneBotConfig } from "./types"
+import type { OneBotConfig } from "./fields"
 
 /**
  * Fields the transport reads once, when the connection is built. Changing any of

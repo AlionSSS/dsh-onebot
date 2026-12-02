@@ -1,12 +1,12 @@
-import { CONNECTION_FIELDS, connectionShape, reconnects } from "./connection-fields"
+import { CONNECTION_FIELDS, connectionShape, reconnects } from "./config/connection-fields"
 import { registerOneBotStatusGateway } from "./gateway"
-import { createModelCatalogReader } from "./model-catalog"
-import { OneBotClient } from "./onebot"
-import { Config } from "./config"
+import { createModelCatalogReader } from "./config/model-catalog"
+import { OneBotClient } from "./conversation/client"
+import { Config } from "./config/config"
 import type { Context, Volatile } from "@deepseek-ai/cordis"
 import type {} from "@deepseek-ai/cordis-plugin-loader"
 import type {} from "@deepseek-ai/dsh-settings"
-import type { OneBotConfig } from "./types"
+import type { OneBotConfig } from "./config/fields"
 
 export const name = "onebot"
 export const inject = [
@@ -18,11 +18,14 @@ export const inject = [
   "webServer"
 ]
 export { Config, CONNECTION_FIELDS }
+export { FIELD_SPECS, defaultSegmentedReplyPattern } from "./config/fields"
 export type {
   OneBotAccessMode,
   OneBotConfig,
   OneBotConfigPatch,
-  OneBotEditableConfig,
+  OneBotEditableConfig
+} from "./config/fields"
+export type {
   OneBotConnectionState,
   OneBotId,
   OneBotInteraction,
@@ -31,16 +34,16 @@ export type {
   OneBotSegment,
   OneBotSendConfirmation,
   OneBotStatus,
-  OneBotTransport,
+  OneBotTransportMode,
   OneBotTransportStatus,
   OneBotTurn
-} from "./types"
-export { connectionShape, reconnects } from "./connection-fields"
+} from "./protocol/types"
+export { connectionShape, reconnects } from "./config/connection-fields"
 export {
   createModelCatalogReader,
   type ModelCatalog,
   type ModelRoute
-} from "./model-catalog"
+} from "./config/model-catalog"
 export {
   appliesToMode,
   changed,
@@ -59,15 +62,14 @@ export {
   type GroupSpec,
   type ModelSelectionPair,
   type TransportMode
-} from "./field-schema"
+} from "./config/field-schema"
 export { registerOneBotStatusGateway } from "./gateway"
-export { createOneBotTransport } from "./transport"
-export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./images"
-export { resolveModelSelection, type ModelSelection } from "./model-selection"
+export { createOneBotTransport } from "./protocol/transport"
+export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./conversation/images"
+export { resolveModelSelection, type ModelSelection } from "./config/model-selection"
 export {
   accessAllowed,
   commandAllowed,
-  defaultSegmentedReplyPattern,
   keywordMatched,
   mentionsSelf,
   messageContent,
@@ -77,7 +79,7 @@ export {
   segmentedReplyParts,
   senderLabel,
   sessionKey
-} from "./protocol"
+} from "./protocol/protocol"
 export {
   dropStoredSession,
   escapeSessionDirectory,
@@ -85,10 +87,10 @@ export {
   sessionStorageRoot,
   type DroppedSession,
   type SessionControlAction
-} from "./session-control"
-export { messageEventSeq, type LoggedSessionEvent } from "./volatile-context"
+} from "./conversation/session-control"
+export { messageEventSeq, type LoggedSessionEvent } from "./conversation/session-surface"
+export { groupContextKeyOf } from "./conversation/group-context"
 export {
-  groupContextKeyOf,
   pageTranscript,
   parseOneBotSessionId,
   transcriptOf,
@@ -101,7 +103,7 @@ export {
   type OneBotSessionTarget,
   type OneBotTranscriptItem,
   type StoredSessionEvent
-} from "./session-admin"
+} from "./conversation/session-admin"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())

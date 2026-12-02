@@ -7,34 +7,33 @@ import {
   type ModelSelectionRef
 } from "@deepseek-ai/dsh-agent"
 import type {} from "@deepseek-ai/dsh-agent-default-model"
-import { createUserMessage, type ContentBlock, type UserMessage } from "@deepseek-ai/dsh-llm"
+import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm"
 import { SessionId, type SessionHeader } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
 import type {} from "@deepseek-ai/dsh-system-prompt"
-import type { ImageAttachmentRef } from "@deepseek-ai/dsh-attachment"
 import {
   accessAllowed,
   isId,
   isMessageEvent,
   messageContent,
-  messageSegments,
   messageText,
   parseEvent,
   commandAllowed,
   replyAllowed,
-  replySegments,
-  segmentedReplyParts,
-  senderLabel,
   senderName,
   quotedMessageId,
+  stampedSender,
   sessionKey,
+  imageSources,
   type OneBotMessageEvent
-} from "./protocol"
+} from "../protocol/protocol"
 import { saveIncomingImages } from "./images"
-import { resolveModelSelection, type ModelSelection } from "./model-selection"
+import { GroupContext, groupContextKeyOf, type GroupHistory } from "./group-context"
+import { resolveModelSelection, type ModelSelection } from "../config/model-selection"
+import { ReplyPipeline } from "./reply-pipeline"
+import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import {
-  groupContextKeyOf,
   pageTranscript,
   parseOneBotSessionId,
   transcriptOf,
@@ -45,9 +44,16 @@ import {
   type OneBotSessionSummary,
   type StoredSessionEvent
 } from "./session-admin"
-import { createOneBotTransport, type OneBotTransport } from "./transport"
-import type { OneBotConfig, OneBotObserver, OneBotReplyDraft, OneBotSegment, OneBotStatus, OneBotTurn } from "./types"
-import { messageEventSeq } from "./volatile-context"
+import { createOneBotTransport, type OneBotTransport } from "../protocol/transport"
+import type { OneBotConfig } from "../config/fields"
+import type {
+  OneBotObserver,
+  OneBotReplyDraft,
+  OneBotSegment,
+  OneBotStatus,
+  OneBotTurn
+} from "../protocol/types"
+import { replaceVisibleContext } from "./session-surface"
 
 /** Package version, read from the shipped package.json so the two can never drift. */
 const { version: packageVersion } = createRequire(import.meta.url)("../package.json") as {
@@ -70,42 +76,6 @@ interface SessionEntry {
   scope?: Context
 }
 
-interface GroupContextEntry {
-  readonly text: string
-  readonly images: readonly ImageAttachmentRef[]
-  readonly at: number
-}
-
-/** Earlier group messages, plus the images they carried, for the next turn. */
-interface GroupHistory {
-  readonly text: string
-  readonly images: readonly ImageAttachmentRef[]
-}
-
-const groupContextMaxMessages = 20
-const groupContextMaxAgeMs = 30 * 60_000
-const groupContextMaxChars = 2_000
-/** Unaddressed images forwarded to the model: enough to follow the thread, bounded in bytes. */
-const groupContextMaxImages = 4
-
-function groupContextKey(event: OneBotMessageEvent): string {
-  return `onebot:${String(event.self_id)}:group:${String(event.group_id)}`
-}
-
-/** Local wall-clock stamp, matching the `HH:MM:SS` prefix AstrBot puts on group history. */
-function clock(at: number): string {
-  const date = new Date(at)
-  const pad = (value: number): string => String(value).padStart(2, "0")
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-
-/** `[nickname(user_id)/HH:MM:SS]`, the per-line header AstrBot writes before each body. */
-function stampedSender(event: OneBotMessageEvent, at: number): string {
-  const label = senderLabel(event)
-  const head = label.endsWith("]") ? label.slice(0, -1) : label
-  return `${head}/${clock(at)}]`
-}
-
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 /** Who spoke and when, below the body; the body itself never repeats either. */
@@ -115,16 +85,6 @@ function timeReminder(event: OneBotMessageEvent, at: number): string {
   const pad = (value: number): string => String(value).padStart(2, "0")
   const datetime = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   return `\n<system_reminder>\nUser ID: ${String(event.user_id)}, Nickname: ${nickname === "" ? String(event.user_id) : nickname}\nCurrent datetime: ${datetime} (CST), Weekday: ${weekdays[date.getDay()] ?? ""}\n</system_reminder>\n`
-}
-
-function imageSources(event: OneBotMessageEvent): string[] {
-  return messageSegments(event)
-    .filter((segment) => segment.type === "image")
-    .map((segment) => (typeof segment.data.url === "string" ? segment.data.url : segment.data.file))
-    .filter(
-      (source): source is string =>
-        typeof source === "string" && /^(?:https?:|data:|base64:\/\/)/i.test(source)
-    )
 }
 
 interface AssistantEvent {
@@ -157,40 +117,16 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
   return undefined
 }
 
-/** Reply hooks add at most this many images: one message should stay readable. */
-const replyMaxImages = 4
-
-/**
- * Normalize what the hooks left in the draft. A blank text, duplicate or blank
- * image sources and images past the cap are dropped; `undefined` means the
- * hooks removed the whole reply and nothing is sent.
- */
-function replyDraft(draft: OneBotReplyDraft): { text?: string; images: string[] } | undefined {
-  const text = typeof draft.text === "string" ? draft.text.trim() : ""
-  const images = [
-    ...new Set(
-      (Array.isArray(draft.images) ? draft.images : [])
-        .filter((image): image is string => typeof image === "string")
-        .map((image) => image.trim())
-        .filter((image) => image !== "")
-    )
-  ].slice(0, replyMaxImages)
-  if (text === "" && images.length === 0) return undefined
-  return { ...(text === "" ? {} : { text }), images }
-}
-
 export class OneBotClient {
   private readonly transport: OneBotTransport
+  private readonly queue: SerialQueue
+  private readonly groupContext: GroupContext
+  private readonly reply: ReplyPipeline
   private readonly sessions = new Map<string, SessionEntry>()
   private readonly sessionPromises = new Map<string, Promise<SessionEntry>>()
-  private readonly queues = new Map<string, Promise<void>>()
   private readonly activeTurns = new Set<OneBotTurn>()
   private readonly seenMessageIds = new Set<string>()
   private readonly seenMessageOrder: string[] = []
-  private readonly sentMessageIds = new Set<string>()
-  private readonly sentMessageOrder: string[] = []
-  // Unaddressed group messages, kept only in memory until the next group turn.
-  private readonly groupContext = new Map<string, GroupContextEntry[]>()
   /** Bot account seen on the wire; reverse handshakes and events both carry it. */
   private selfId: string | undefined
   private stopped = true
@@ -208,6 +144,28 @@ export class OneBotClient {
       },
       ctx.logger
     )
+    const warn = (message: string): void => ctx.logger.warn(message)
+    this.queue = new SerialQueue(warn)
+    this.groupContext = new GroupContext({
+      loadImages: async (sources) =>
+        (
+          await saveIncomingImages(
+            ctx,
+            sources,
+            this.source().requestTimeout,
+            this.source().imageHosts
+          )
+        ).map((block) => block.attachment),
+      warn
+    })
+    this.reply = new ReplyPipeline({
+      request: (action, params, invalidated) =>
+        this.transport.request(action, params, invalidated),
+      source,
+      warn,
+      rewrite: (draft, event) => this.rewriteReply(draft, event),
+      notify: (invoke) => this.notifyObserver(invoke)
+    })
   }
 
   /** Bot-level chat model; an empty provider/model pair inherits the DSH default. */
@@ -227,8 +185,7 @@ export class OneBotClient {
   /** Live facts for the settings page; reading it never changes state. */
   status(): OneBotStatus {
     const transport = this.transport.status()
-    let groupContextMessages = 0
-    for (const rows of this.groupContext.values()) groupContextMessages += rows.length
+    const groupContext = this.groupContext.stats()
     return {
       transport: this.source().transport,
       state: transport.state,
@@ -236,8 +193,8 @@ export class OneBotClient {
       lastError: transport.lastError,
       selfId: this.selfId,
       sessions: this.sessions.size,
-      groupContextGroups: this.groupContext.size,
-      groupContextMessages,
+      groupContextGroups: groupContext.groups,
+      groupContextMessages: groupContext.messages,
       version: packageVersion
     }
   }
@@ -279,7 +236,7 @@ export class OneBotClient {
   sessionAction(id: string, action: OneBotSessionAdminAction): Promise<OneBotSessionActionResult> {
     if (parseOneBotSessionId(id) === undefined)
       return Promise.reject(new Error("unknown OneBot session"))
-    return this.serial(id, async () => {
+    return this.queue.serial(id, async () => {
       const dropped = await this.applySessionControl(id, action)
       return {
         action,
@@ -291,13 +248,31 @@ export class OneBotClient {
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.reply.stop()
+    this.queue.close()
     for (const turn of this.activeTurns) this.closeTurn(turn)
     await this.transport.stop()
-    await Promise.allSettled(this.queues.values())
+    await this.queue.idle()
     await Promise.allSettled([...this.sessions.values()].map((entry) => entry.handle.dispose()))
     this.sessions.clear()
     this.sessionPromises.clear()
     this.groupContext.clear()
+  }
+
+  /**
+   * Run the host's reply hooks. A hook that throws is logged and skipped so a
+   * broken plugin cannot swallow the message; whatever it already wrote stays.
+   */
+  private async rewriteReply(draft: OneBotReplyDraft, event: OneBotMessageEvent): Promise<void> {
+    try {
+      // The explicit carrier argument keeps `waterfall` from mistaking the draft
+      // object for the listener `this`.
+      await this.ctx.waterfall(this.ctx, "onebot/reply", draft, structuredClone(event.raw), () => undefined)
+    } catch (error) {
+      this.ctx.logger.warn(
+        `onebot: reply hook failed: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
   }
 
   private async notifyObserver(invoke: (observer: OneBotObserver) => unknown): Promise<void> {
@@ -330,10 +305,10 @@ export class OneBotClient {
       if (event.message_type === "private" && event.sub_type !== "friend") return
       if (!commandAllowed(event, config)) return
       if (event.message_id === undefined || this.duplicate(event)) return
-      this.enqueue(key, async () => {
+      this.queue.enqueue(key, async () => {
         const text = await this.runSessionControl(event, key, control)
         if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
-          await this.sendReply(event, [{ type: "text", data: { text } }], false)
+          await this.reply.send(event, [{ type: "text", data: { text } }], false)
       })
       return
     }
@@ -351,7 +326,7 @@ export class OneBotClient {
       if (event.message_id === undefined || this.duplicate(event)) return
       // Start the command in ingress order; only its delivery waits on earlier Agent replies.
       const response = this.runCommand(command)
-      this.enqueue(key, async () => {
+      this.queue.enqueue(key, async () => {
         const text = await response
         if (
           text &&
@@ -359,26 +334,26 @@ export class OneBotClient {
           this.ctx.get("onebotInteraction") === interaction &&
           replyAllowed(event, this.source())
         ) {
-          await this.sendReply(event, [{ type: "text", data: { text } }], false)
+          await this.reply.send(event, [{ type: "text", data: { text } }], false)
         }
       })
       return
     }
     if (this.duplicate(event)) return
-    if (!accessAllowed(event, config, this.sentMessageIds)) {
+    if (!accessAllowed(event, config, this.reply.sentMessageIds)) {
       // Members share one group conversation, so an unaddressed remark still
       // matters to the next turn. Nothing leaves memory here and no turn runs.
       // The queue keeps the snapshot ordered: a trigger arriving later takes
       // the context only after this message has been remembered.
       if (config.groupContextEnabled)
-        this.enqueue(key, () => this.rememberGroupContext(event, config))
+        this.queue.enqueue(key, () => this.groupContext.remember(event, config))
       return
     }
     const text = messageContent(event, config.commandPrefix)
     const sources = imageSources(event)
     if (text === "" && sources.length === 0) return
-    this.enqueue(key, async () => {
-      if (!accessAllowed(event, this.source(), this.sentMessageIds)) return
+    this.queue.enqueue(key, async () => {
+      if (!accessAllowed(event, this.source(), this.reply.sentMessageIds)) return
       // The quoted message becomes its own block, so the reply id marker is dropped
       // from the body only when the platform returned the quoted content.
       const quoted = await this.quotedContext(event)
@@ -386,7 +361,7 @@ export class OneBotClient {
       // Take the context at the turn's queue position: later messages stay out.
       const history =
         config.groupContextEnabled && event.message_type === "group"
-          ? this.takeGroupContext(event)
+          ? this.groupContext.take(event)
           : undefined
       const selection = this.modelSelection()
       const hooks = this.ctx.get("onebotInteraction")
@@ -444,78 +419,6 @@ export class OneBotClient {
       if (oldest !== undefined) this.seenMessageIds.delete(oldest)
     }
     return false
-  }
-
-  private async rememberGroupContext(
-    event: OneBotMessageEvent,
-    config: OneBotConfig
-  ): Promise<void> {
-    if (event.message_type !== "group") return
-    const text = messageContent(event, config.commandPrefix)
-    const sources = imageSources(event)
-    if (text === "" && sources.length === 0) return
-    let images: readonly ImageAttachmentRef[] = []
-    if (sources.length > 0) {
-      try {
-        images = (
-          await saveIncomingImages(
-            this.ctx,
-            sources,
-            this.source().requestTimeout,
-            config.imageHosts
-          )
-        ).map((block) => block.attachment)
-      } catch (error) {
-        // A failed download must not lose the text the next turn still needs.
-        this.ctx.logger.warn(
-          `onebot: group context image skipped: ${error instanceof Error ? error.message : String(error)}`
-        )
-      }
-    }
-    const key = groupContextKey(event)
-    const now = Date.now()
-    const rows = (this.groupContext.get(key) ?? []).filter(
-      (row) => now - row.at <= groupContextMaxAgeMs
-    )
-    const body = images.length === 0 ? text : text === "" ? "[image]" : `${text} [image]`
-    rows.push({
-      text: `${stampedSender(event, now)}: ${body}`.slice(0, groupContextMaxChars),
-      images,
-      at: now
-    })
-    while (rows.length > groupContextMaxMessages) rows.shift()
-    let total = rows.reduce((sum, row) => sum + row.text.length, 0)
-    while (total > groupContextMaxChars && rows.length > 1) {
-      const oldest = rows.shift()
-      if (oldest === undefined) break
-      total -= oldest.text.length
-    }
-    this.groupContext.set(key, rows)
-  }
-
-  private takeGroupContext(event: OneBotMessageEvent): GroupHistory | undefined {
-    const key = groupContextKey(event)
-    const rows = this.groupContext.get(key)
-    this.groupContext.delete(key)
-    if (rows === undefined) return undefined
-    const now = Date.now()
-    const fresh = rows.filter((row) => now - row.at <= groupContextMaxAgeMs)
-    if (fresh.length === 0) return undefined
-    // Keep the newest copies only: the same image may be reposted, and the
-    // model needs the most recent exchanges rather than every attachment.
-    const images: ImageAttachmentRef[] = []
-    const seen = new Set<string>()
-    for (const row of fresh) {
-      for (const image of row.images) {
-        if (seen.has(image.attachmentId)) continue
-        seen.add(image.attachmentId)
-        images.push(image)
-      }
-    }
-    return {
-      text: fresh.map((row) => row.text).join("\n"),
-      images: images.slice(-groupContextMaxImages)
-    }
   }
 
   /**
@@ -576,7 +479,7 @@ export class OneBotClient {
     if (action !== "new") {
       const target = parseOneBotSessionId(key)
       const bucket = target === undefined ? undefined : groupContextKeyOf(target)
-      if (bucket !== undefined) this.groupContext.delete(bucket)
+      if (bucket !== undefined) this.groupContext.forget(bucket)
     }
     // The empty successor makes reset visibly "clear but keep this conversation":
     // the row survives with zero messages and the next message resumes the same id.
@@ -620,48 +523,6 @@ export class OneBotClient {
     } finally {
       await handle.close()
     }
-  }
-
-  private rememberSent(id: string | number): void {
-    const key = String(id)
-    if (this.sentMessageIds.has(key)) return
-    this.sentMessageIds.add(key)
-    this.sentMessageOrder.push(key)
-    if (this.sentMessageOrder.length > 4096) {
-      const oldest = this.sentMessageOrder.shift()
-      if (oldest !== undefined) this.sentMessageIds.delete(oldest)
-    }
-  }
-
-  private enqueue(key: string, execute: () => Promise<void>): void {
-    const pending = (this.queues.get(key) ?? Promise.resolve())
-      .then(async () => {
-        if (!this.stopped) await execute()
-      })
-      .catch(() => {
-        this.ctx.logger.warn("onebot: message handling failed")
-      })
-      .finally(() => {
-        if (this.queues.get(key) === pending) this.queues.delete(key)
-      })
-    this.queues.set(key, pending)
-  }
-
-  /** Run one management task at this conversation's queue position and report its outcome. */
-  private serial<T>(key: string, execute: () => Promise<T>): Promise<T> {
-    const task = (this.queues.get(key) ?? Promise.resolve()).then(() => {
-      if (this.stopped) throw new Error("onebot: client is stopped")
-      return execute()
-    })
-    const tail = task.then(
-      () => undefined,
-      () => undefined
-    )
-    this.queues.set(key, tail)
-    void tail.finally(() => {
-      if (this.queues.get(key) === tail) this.queues.delete(key)
-    })
-    return task
   }
 
   private session(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
@@ -849,58 +710,21 @@ export class OneBotClient {
       invalidated?.removeEventListener("abort", cancel)
       for (const dispose of disposers) dispose()
     }
-    if (leading.length > 0 || (memory !== undefined && memory.trim() !== ""))
-      this.stripTurnContext(agent, message, [...durable, ...quoteBlock, ...meta, ...leading])
+    if (leading.length > 0 || (memory !== undefined && memory.trim() !== "")) {
+      try {
+        replaceVisibleContext(agent, message, [...durable, ...quoteBlock, ...meta, ...leading])
+      } catch (error) {
+        this.ctx.logger.warn(
+          `onebot: context strip failed: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
     if (this.stopped || invalidated?.aborted) return
     const fallback = finalAssistantText(agent, fromSeq)
     // A turn that produced no text is not a reply: hooks must not turn silence
     // into an unsolicited message.
     if (fallback === undefined) return
-    const draft: OneBotReplyDraft = {
-      text: fallback,
-      images: [],
-      quote: this.source().quoteReplies
-    }
-    await this.rewriteReply(draft, event)
-    const reply = replyDraft(draft)
-    if (reply === undefined) return
-    const parts =
-      reply.text === undefined
-        ? undefined
-        : segmentedReplyParts(reply.text, this.source())
-    if (parts === undefined) {
-      const segments = replySegments(event, reply, draft.quote === true)
-      await this.sendReply(event, segments, true, turn)
-      return
-    }
-    for (const [index, part] of parts.entries()) {
-      if (this.stopped || turn?.invalidated?.aborted) return
-      const last = index === parts.length - 1
-      const segments = replySegments(
-        event,
-        { text: part, images: last ? reply.images : [] },
-        // Only the first part quotes the message being answered.
-        index === 0 && draft.quote === true
-      )
-      await this.sendReply(event, segments, true, turn)
-      if (!last) await this.pause(this.replyInterval(), turn?.invalidated)
-    }
-  }
-
-  /**
-   * Run the host's reply hooks. A hook that throws is logged and skipped so a
-   * broken plugin cannot swallow the message; whatever it already wrote stays.
-   */
-  private async rewriteReply(draft: OneBotReplyDraft, event: OneBotMessageEvent): Promise<void> {
-    try {
-      // The explicit carrier argument keeps `waterfall` from mistaking the draft
-      // object for the listener `this`.
-      await this.ctx.waterfall(this.ctx, "onebot/reply", draft, structuredClone(event.raw), () => undefined)
-    } catch (error) {
-      this.ctx.logger.warn(
-        `onebot: reply hook failed: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
+    await this.reply.deliver(event, fallback, turn)
   }
 
   /**
@@ -943,105 +767,5 @@ export class OneBotClient {
       )
       return undefined
     }
-  }
-
-  /**
-   * Host memory is prompt context for this turn only, so the replacement node drops
-   * it. Group history stays: those are other people's messages and later turns must
-   * still see them as conversation records. The replacement is model-only, so the
-   * human transcript keeps the original message.
-   */
-  private stripTurnContext(agent: AgentHandle["agent"], message: UserMessage, visible: readonly ContentBlock[]): void {
-    const session = agent.session as
-      | {
-          ownEvents?: () => readonly { type: string; seq: number; data?: { id?: string } | null }[]
-          append?: (type: string, data: unknown, opts: unknown) => unknown
-        }
-      | undefined
-    try {
-      if (session?.ownEvents === undefined || session.append === undefined) return
-      const seq = messageEventSeq(session.ownEvents(), message.id)
-      if (seq === undefined) return
-      session.append(
-        "user/message",
-        createUserMessage({ content: [...visible], source: message.source }),
-        // A replacement must cite every shadowed node in sourceEventSeqs.
-        { surfaceOp: { op: "replace", startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] }
-      )
-    } catch (error) {
-      this.ctx.logger.warn(
-        `onebot: context strip failed: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
-  }
-
-  /** Randomized wait between two segmented parts, bounded by configuration. */
-  private replyInterval(): number {
-    const { segmentedReplyMinInterval: min, segmentedReplyMaxInterval: max } = this.source()
-    const low = Math.max(0, Math.min(min, max))
-    const high = Math.max(0, Math.max(min, max))
-    return low + Math.random() * (high - low)
-  }
-
-  /** Wait between reply parts; an aborted turn resolves immediately. */
-  private pause(ms: number, signal?: AbortSignal): Promise<void> {
-    if (ms <= 0 || signal?.aborted === true) return Promise.resolve()
-    return new Promise((resolve) => {
-      const timer = setTimeout(finish, ms)
-      const onAbort = () => {
-        clearTimeout(timer)
-        finish()
-      }
-      function finish() {
-        signal?.removeEventListener("abort", onAbort)
-        resolve()
-      }
-      signal?.addEventListener("abort", onAbort, { once: true })
-    })
-  }
-
-  private async sendReply(
-    event: OneBotMessageEvent,
-    segments: OneBotSegment[],
-    observe: boolean,
-    turn?: OneBotTurn
-  ): Promise<void> {
-    const send =
-      event.message_type === "private"
-        ? ({
-            action: "send_private_msg",
-            params: { user_id: event.user_id, message: segments }
-          } as const)
-        : event.group_id !== undefined
-          ? ({
-              action: "send_group_msg",
-              params: { group_id: event.group_id, message: segments }
-            } as const)
-          : undefined
-    if (send === undefined) throw new Error("onebot: group reply has no group_id")
-    const result = await this.transport.request(send.action, send.params, turn?.invalidated)
-    if (result === undefined) return
-    const { data, confirmed } = result
-    const id =
-      data !== null && typeof data === "object" && "message_id" in data
-        ? data.message_id
-        : undefined
-    const messageId = isId(id) ? id : data
-    if (!isId(messageId)) throw new Error("onebot: send action returned no valid message_id")
-    this.rememberSent(messageId)
-    if (!observe || !confirmed || !isId(id)) return
-    const confirmedAt = Date.now()
-    void this.notifyObserver((observer) =>
-      observer.onSendConfirmed?.(
-        structuredClone({
-          ...send,
-          self_id: event.self_id,
-          message_id: id,
-          ...(event.sub_type === undefined ? {} : { source_sub_type: event.sub_type }),
-          confirmed_at: confirmedAt
-        }),
-        turn?.confirmationContext
-      )
-    )
   }
 }

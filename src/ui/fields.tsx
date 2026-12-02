@@ -1,6 +1,6 @@
 import { React, ui } from './runtime'
-import { modelRoute, optionKey, type FieldSpec } from '../field-schema'
-import type { ModelCatalog, ModelRoute } from '../model-catalog'
+import { modelRoute, optionKey, type FieldSpec } from '../config/field-schema'
+import type { ModelCatalog, ModelRoute } from '../config/model-catalog'
 import { styles } from './styles'
 
 /** Copy lookup bound by the renderer. */

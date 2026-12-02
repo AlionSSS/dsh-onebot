@@ -1,5 +1,10 @@
 /** Copy for the OneBot settings section: one flat dictionary per language. */
 
+import type { FieldKey } from './config/fields'
+
+/** Every field needs a label and a hint; the key names are derived, not listed. */
+type FieldCopyKey = FieldKey | `${FieldKey}Hint`
+
 export const zh = {
   nav: 'OneBot',
   title: 'OneBot 连接与回复',
@@ -47,6 +52,8 @@ export const zh = {
   groupKeywordsHint: '每行一个；群消息包含任意一个就算叫到了机器人。',
   model: '机器人对话模型',
   modelHint: '选择对话时使用的「供应商 + 模型」组合。',
+  modelProvider: '模型供应商',
+  modelProviderHint: '机器人级对话模型的供应商路由；留空继承 DSH 当前默认模型。',
   modelInherit: '跟随 DSH 默认',
   modelInheritFrom: '跟随 DSH 默认（{model}）',
   modelSaved: '已保存：{route}（不在当前模型目录中）',
@@ -162,6 +169,14 @@ export const zh = {
   contextValue: '{groups} 个群 / {messages} 条'
 }
 
+/**
+ * Compile-time coverage: declaring a field in `FIELD_SPECS` without adding its
+ * label and hint here fails the type check. The assignment is not a fresh
+ * literal, so the extra UI-only keys are allowed.
+ */
+const _fieldCopy: Record<FieldCopyKey, string> = zh
+void _fieldCopy
+
 export const en: Record<keyof typeof zh, string> = {
   nav: 'OneBot',
   title: 'OneBot connection and replies',
@@ -209,6 +224,8 @@ export const en: Record<keyof typeof zh, string> = {
   groupKeywordsHint: 'One per line; any match counts as addressing the bot.',
   model: 'Bot chat model',
   modelHint: 'Pick the provider and model pair used for conversations.',
+  modelProvider: 'Model provider',
+  modelProviderHint: 'Provider route for the bot chat model; empty inherits the DSH default.',
   modelInherit: 'Follow the DSH default',
   modelInheritFrom: 'Follow the DSH default ({model})',
   modelSaved: 'Saved: {route} (not in the current model list)',

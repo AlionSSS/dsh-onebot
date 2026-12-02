@@ -1,8 +1,20 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import WebSocket, { WebSocketServer, type RawData } from 'ws'
-import type { OneBotConfig, OneBotTransportStatus } from './types'
+import type { OneBotTransportMode, OneBotTransportStatus } from './types'
 import type { OneBotActionResponse } from './protocol'
+
+/** The configuration facts the transport reads; structural, so any full config satisfies it. */
+export interface OneBotTransportConfig {
+  readonly transport: OneBotTransportMode
+  readonly url: string
+  readonly listenHost: string
+  readonly listenPort: number
+  readonly listenPath: string
+  readonly reconnectInterval: number
+  readonly requestTimeout: number
+  readonly heartbeatTimeout: number
+}
 
 export interface OneBotTransport {
   start(): void
@@ -12,7 +24,7 @@ export interface OneBotTransport {
   status(): OneBotTransportStatus
 }
 
-interface OneBotActionResult {
+export interface OneBotActionResult {
   data: unknown
   confirmed: boolean
 }
@@ -86,7 +98,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
   private lastError: OneBotTransportStatus['lastError'] = null
 
   constructor(
-    private readonly source: () => OneBotConfig,
+    private readonly source: () => OneBotTransportConfig,
     private readonly sink: (value: unknown) => void,
     private readonly credentials: CredentialResolvers,
     private readonly logger: Logger = console
@@ -411,7 +423,7 @@ export class OneBotTransportRuntime implements OneBotTransport {
 }
 
 export function createOneBotTransport(
-  source: () => OneBotConfig,
+  source: () => OneBotTransportConfig,
   sink: (value: unknown) => void,
   credentials: CredentialResolvers,
   logger?: Logger

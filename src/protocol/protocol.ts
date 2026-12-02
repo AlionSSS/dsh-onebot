@@ -1,4 +1,4 @@
-import type { OneBotConfig, OneBotId, OneBotSegment } from './types'
+import type { OneBotId, OneBotSegment } from './types'
 
 const eventIdFields = ['self_id', 'user_id', 'group_id', 'target_id', 'message_id', 'operator_id']
 
@@ -34,18 +34,18 @@ export interface OneBotActionResponse<T = unknown> {
   echo?: unknown
 }
 
-type AccessConfig = Pick<
-  OneBotConfig,
-  | 'respondToPrivate'
-  | 'respondToGroup'
-  | 'groupMentionOnly'
-  | 'groupKeywords'
-  | 'commandPrefix'
-  | 'userAccessMode'
-  | 'userIds'
-  | 'groupAccessMode'
-  | 'groupIds'
->
+/** The access-control facts the reply gates read; structural, so this module needs no configuration type. */
+interface AccessConfig {
+  readonly respondToPrivate: boolean
+  readonly respondToGroup: boolean
+  readonly groupMentionOnly: boolean
+  readonly groupKeywords: readonly string[]
+  readonly commandPrefix: string
+  readonly userAccessMode: 'disabled' | 'allowlist' | 'blocklist'
+  readonly userIds: readonly string[]
+  readonly groupAccessMode: 'disabled' | 'allowlist' | 'blocklist'
+  readonly groupIds: readonly string[]
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -157,6 +157,17 @@ export function isMessageEvent(event: OneBotEvent): event is OneBotMessageEvent 
 
 export function messageSegments(event: OneBotMessageEvent): OneBotSegment[] {
   return typeof event.message === 'string' ? cqSegments(event.message) : event.message
+}
+
+/** Image sources one message carries, restricted to forms the downloader accepts. */
+export function imageSources(event: OneBotMessageEvent): string[] {
+  return messageSegments(event)
+    .filter((segment) => segment.type === 'image')
+    .map((segment) => (typeof segment.data.url === 'string' ? segment.data.url : segment.data.file))
+    .filter(
+      (source): source is string =>
+        typeof source === 'string' && /^(?:https?:|data:|base64:\/\/)/i.test(source)
+    )
 }
 
 export function mentionsSelf(event: OneBotMessageEvent): boolean {
@@ -328,9 +339,6 @@ export function replySegments(
   return segments
 }
 
-/** Default splitter: each sentence with its trailing punctuation, or the tail. */
-export const defaultSegmentedReplyPattern = '.*?[。？！~…]+|.+$'
-
 /**
  * Split one final reply into the parts to send as separate messages.
  *
@@ -341,10 +349,11 @@ export const defaultSegmentedReplyPattern = '.*?[。？！~…]+|.+$'
  */
 export function segmentedReplyParts(
   text: string,
-  config: Pick<
-    OneBotConfig,
-    'segmentedReply' | 'segmentedReplyPattern' | 'segmentedReplyMaxChars'
-  >
+  config: {
+    readonly segmentedReply: boolean
+    readonly segmentedReplyPattern: string
+    readonly segmentedReplyMaxChars: number
+  }
 ): string[] | undefined {
   if (!config.segmentedReply) return undefined
   if (Array.from(text).length >= config.segmentedReplyMaxChars) return undefined
@@ -411,4 +420,18 @@ export function senderLabel(event: OneBotMessageEvent): string {
   const name = senderName(event)
   const userId = String(event.user_id)
   return name === '' ? `[${userId}]` : `[${name}(${userId})]`
+}
+
+/** Local wall-clock stamp, matching the `HH:MM:SS` prefix AstrBot puts on group history. */
+function clock(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/** `[nickname(user_id)/HH:MM:SS]`, the per-line header AstrBot writes before each body. */
+export function stampedSender(event: OneBotMessageEvent, at: number): string {
+  const label = senderLabel(event)
+  const head = label.endsWith(']') ? label.slice(0, -1) : label
+  return `${head}/${clock(at)}]`
 }

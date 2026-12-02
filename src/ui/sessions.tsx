@@ -5,7 +5,7 @@ import type {
   OneBotSessionAdminAction,
   OneBotSessionSummary,
   OneBotTranscriptItem
-} from '../session-admin'
+} from '../conversation/session-admin'
 
 const border = '1px solid var(--dsw-alias-border-l2)'
 

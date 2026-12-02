@@ -1,6 +1,6 @@
 import { bindRuntime, React, ui } from './ui/runtime'
 import { createSettingsController } from './ui/controller'
-import { en, zh } from './ui/i18n'
+import { en, zh } from './locale'
 import { OneBotPanelPage } from './ui/page'
 
 type ClientRequire = (id: string) => any

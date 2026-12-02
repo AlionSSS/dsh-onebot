@@ -1,0 +1,190 @@
+/**
+ * Everything between "the agent produced a final text" and "OneBot accepted the
+ * reply": the host rewrite hook, draft normalization, optional segmentation,
+ * the pause between parts, the send call and the confirmed-send receipt.
+ */
+
+import { isId, replySegments, segmentedReplyParts, type OneBotMessageEvent } from "../protocol/protocol"
+import type { OneBotActionResult } from "../protocol/transport"
+import type { OneBotConfig } from "../config/fields"
+import type {
+  OneBotObserver,
+  OneBotReplyDraft,
+  OneBotSegment,
+  OneBotTurn
+} from "../protocol/types"
+
+/** Reply hooks add at most this many images: one message should stay readable. */
+const replyMaxImages = 4
+
+export interface ReplyPipelineDeps {
+  /** Send one OneBot API action; `undefined` means it was abandoned before going out. */
+  readonly request: (
+    action: string,
+    params: Record<string, unknown>,
+    invalidated?: AbortSignal
+  ) => Promise<OneBotActionResult | undefined>
+  readonly source: () => OneBotConfig
+  readonly warn: (message: string) => void
+  /** Run the host's `onebot/reply` hooks over a draft in place. */
+  readonly rewrite: (draft: OneBotReplyDraft, event: OneBotMessageEvent) => Promise<void>
+  readonly notify: (invoke: (observer: OneBotObserver) => unknown) => Promise<void>
+}
+
+/**
+ * Normalize what the hooks left in the draft. A blank text, duplicate or blank
+ * image sources and images past the cap are dropped; `undefined` means the
+ * hooks removed the whole reply and nothing is sent.
+ */
+function normalizedReply(
+  draft: OneBotReplyDraft
+): { text?: string; images: string[] } | undefined {
+  const text = typeof draft.text === "string" ? draft.text.trim() : ""
+  const images = [
+    ...new Set(
+      (Array.isArray(draft.images) ? draft.images : [])
+        .filter((image): image is string => typeof image === "string")
+        .map((image) => image.trim())
+        .filter((image) => image !== "")
+    )
+  ].slice(0, replyMaxImages)
+  if (text === "" && images.length === 0) return undefined
+  return { ...(text === "" ? {} : { text }), images }
+}
+
+export class ReplyPipeline {
+  private readonly sent = new Set<string>()
+  private readonly sentOrder: string[] = []
+  private stopped = false
+
+  constructor(private readonly deps: ReplyPipelineDeps) {}
+
+  /** Message ids this adapter sent; a reply segment naming one means the bot was quoted. */
+  get sentMessageIds(): ReadonlySet<string> {
+    return this.sent
+  }
+
+  /** Stop sending: reply parts not yet handed to OneBot are dropped. */
+  stop(): void {
+    this.stopped = true
+  }
+
+  /**
+   * Deliver one final assistant text: hooks may rewrite it, then it is split as
+   * configured and sent part by part with a randomized pause in between.
+   */
+  async deliver(event: OneBotMessageEvent, text: string, turn?: OneBotTurn): Promise<void> {
+    const draft: OneBotReplyDraft = {
+      text,
+      images: [],
+      quote: this.deps.source().quoteReplies
+    }
+    await this.deps.rewrite(draft, event)
+    const reply = normalizedReply(draft)
+    if (reply === undefined) return
+    const parts =
+      reply.text === undefined ? undefined : segmentedReplyParts(reply.text, this.deps.source())
+    if (parts === undefined) {
+      await this.send(event, replySegments(event, reply, draft.quote === true), true, turn)
+      return
+    }
+    for (const [index, part] of parts.entries()) {
+      if (this.stopped || turn?.invalidated?.aborted) return
+      const last = index === parts.length - 1
+      await this.send(
+        event,
+        replySegments(
+          event,
+          { text: part, images: last ? reply.images : [] },
+          // Only the first part quotes the message being answered.
+          index === 0 && draft.quote === true
+        ),
+        true,
+        turn
+      )
+      if (!last) await this.pause(this.interval(), turn?.invalidated)
+    }
+  }
+
+  /** Send ready-made segments, reporting a confirmed delivery when asked to observe. */
+  async send(
+    event: OneBotMessageEvent,
+    segments: OneBotSegment[],
+    observe: boolean,
+    turn?: OneBotTurn
+  ): Promise<void> {
+    const send =
+      event.message_type === "private"
+        ? ({
+            action: "send_private_msg",
+            params: { user_id: event.user_id, message: segments }
+          } as const)
+        : event.group_id !== undefined
+          ? ({
+              action: "send_group_msg",
+              params: { group_id: event.group_id, message: segments }
+            } as const)
+          : undefined
+    if (send === undefined) throw new Error("onebot: group reply has no group_id")
+    const result = await this.deps.request(send.action, send.params, turn?.invalidated)
+    if (result === undefined) return
+    const { data, confirmed } = result
+    const id =
+      data !== null && typeof data === "object" && "message_id" in data
+        ? data.message_id
+        : undefined
+    const messageId = isId(id) ? id : data
+    if (!isId(messageId)) throw new Error("onebot: send action returned no valid message_id")
+    this.rememberSent(messageId)
+    if (!observe || !confirmed || !isId(id)) return
+    const confirmedAt = Date.now()
+    void this.deps.notify((observer) =>
+      observer.onSendConfirmed?.(
+        structuredClone({
+          ...send,
+          self_id: event.self_id,
+          message_id: id,
+          ...(event.sub_type === undefined ? {} : { source_sub_type: event.sub_type }),
+          confirmed_at: confirmedAt
+        }),
+        turn?.confirmationContext
+      )
+    )
+  }
+
+  private rememberSent(id: string | number): void {
+    const key = String(id)
+    if (this.sent.has(key)) return
+    this.sent.add(key)
+    this.sentOrder.push(key)
+    if (this.sentOrder.length > 4096) {
+      const oldest = this.sentOrder.shift()
+      if (oldest !== undefined) this.sent.delete(oldest)
+    }
+  }
+
+  /** Randomized wait between two segmented parts, bounded by configuration. */
+  private interval(): number {
+    const { segmentedReplyMinInterval: min, segmentedReplyMaxInterval: max } = this.deps.source()
+    const low = Math.max(0, Math.min(min, max))
+    const high = Math.max(0, Math.max(min, max))
+    return low + Math.random() * (high - low)
+  }
+
+  /** Wait between reply parts; an aborted turn resolves immediately. */
+  private pause(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal?.aborted === true) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, ms)
+      const onAbort = () => {
+        clearTimeout(timer)
+        finish()
+      }
+      function finish() {
+        signal?.removeEventListener("abort", onAbort)
+        resolve()
+      }
+      signal?.addEventListener("abort", onAbort, { once: true })
+    })
+  }
+}

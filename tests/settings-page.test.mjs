@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   CONNECTION_FIELDS,
   Config,
+  FIELD_SPECS,
   appliesToMode,
   changed,
   connectionShape,
@@ -63,6 +64,28 @@ await test("the page covers every configuration field, and nothing else", () => 
     .sort(order)
   const declared = Object.keys(Config.dict).sort(order)
   assert.deepEqual(shown, declared)
+})
+
+await test("one field table feeds the schema, the defaults and the rows", () => {
+  for (const spec of FIELD_SPECS) {
+    const schema = Config.dict[spec.key]
+    assert.ok(schema, `missing schema for ${spec.key}`)
+    assert.deepEqual(schema.meta.default, spec.default, `${spec.key} default`)
+    if (spec.min !== undefined) assert.equal(schema.meta.min, spec.min, `${spec.key} min`)
+    if (spec.max !== undefined) assert.equal(schema.meta.max, spec.max, `${spec.key} max`)
+    if (spec.type === "enum") assert.ok(spec.options.includes(spec.default), `${spec.key} default`)
+  }
+  const visible = FIELD_SPECS.filter((spec) => spec.hidden !== true).map((spec) => spec.key)
+  assert.deepEqual(
+    groups.flatMap((group) => group.fields.map((field) => field.key)),
+    visible
+  )
+  // A hidden key still has to be written by some row, or its value would be unreachable.
+  const covered = new Set(
+    groups.flatMap((group) => group.fields.flatMap((field) => field.keys ?? [field.key]))
+  )
+  for (const spec of FIELD_SPECS.filter((entry) => entry.hidden === true))
+    assert.ok(covered.has(spec.key), `${spec.key} is hidden but no row writes it`)
 })
 
 await test("the model row writes one provider/model pair", () => {

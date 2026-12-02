@@ -1,13 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Context } from "@deepseek-ai/cordis"
-import type { ModelCatalog } from "./model-catalog"
+import type { ModelCatalog } from "./config/model-catalog"
 import type {
   OneBotSessionAdminAction,
   OneBotSessionActionResult,
   OneBotSessionHistory,
   OneBotSessionList
-} from "./session-admin"
-import type { OneBotStatus } from "./types"
+} from "./conversation/session-admin"
+import type { OneBotStatus } from "./protocol/types"
 
 /** Read-only and administrator endpoints of the settings page. */
 export const ONEBOT_STATUS_PATH = "/onebot/api"

@@ -1,5 +1,5 @@
 import { React } from './runtime'
-import { optionKey } from '../field-schema'
+import { optionKey } from '../config/field-schema'
 import { styles } from './styles'
 import type { Translate } from './fields'
 import type { StatusView } from './controller'

@@ -1,12 +1,13 @@
 /** The browser half's adapter over the host configuration form and status route. */
 
-import type { ModelCatalog } from '../model-catalog'
+import type { ModelCatalog } from '../config/model-catalog'
 import type {
   OneBotSessionAdminAction,
   OneBotSessionActionResult,
   OneBotSessionHistory,
   OneBotSessionList
-} from '../session-admin'
+} from '../conversation/session-admin'
+import type { OneBotStatus } from '../protocol/types'
 
 /** What the page renders from one configuration snapshot. */
 export interface SettingsView {
@@ -16,18 +17,8 @@ export interface SettingsView {
   readonly revision: number | undefined
 }
 
-/** One live connection fact, as the host reports it. */
-export interface StatusView {
-  readonly transport: 'forward-ws' | 'reverse-ws'
-  readonly state: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed'
-  readonly connectedAt: number | undefined
-  readonly lastError: { readonly message: string; readonly at: number } | null
-  readonly selfId: string | undefined
-  readonly sessions: number
-  readonly groupContextGroups: number
-  readonly groupContextMessages: number
-  readonly version: string
-}
+/** One live connection fact, exactly as the host reports it. */
+export type StatusView = OneBotStatus
 
 /** Outcome of one status poll. */
 export type StatusResult =
