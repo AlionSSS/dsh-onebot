@@ -108,12 +108,12 @@ function stampedSender(event: OneBotMessageEvent, at: number): string {
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
-/** Sender identity plus the wall clock, so the bot can reason about time and who spoke. */
+/** Who spoke and when, below the body; the body itself never repeats either. */
 function timeReminder(event: OneBotMessageEvent, at: number): string {
+  const nickname = senderName(event)
   const date = new Date(at)
   const pad = (value: number): string => String(value).padStart(2, "0")
   const datetime = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-  const nickname = senderName(event)
   return `\n<system_reminder>\nUser ID: ${String(event.user_id)}, Nickname: ${nickname === "" ? String(event.user_id) : nickname}\nCurrent datetime: ${datetime} (CST), Weekday: ${weekdays[date.getDay()] ?? ""}\n</system_reminder>\n`
 }
 
@@ -727,21 +727,17 @@ export class OneBotClient {
    * The channel briefing carried by this session's system prompt: whom the bot is
    * talking to, how inbound messages name their sender, and how a reply leaves the
    * harness. Read on every assembly like the persona, so a live config change
-   * (time awareness, quoting) applies from the next message of the same session.
+   * (persona, quoting) applies from the next message of the same session.
    */
   private briefing(event: OneBotMessageEvent): string {
     const group = event.message_type === "group"
-    const timeAware = this.source().timeAwareness
     const audience = group
       ? "You are the bot account in a group chat shared by every member, so earlier turns may come from other people."
       : "You are the bot account in a private chat with one person."
-    // The sender header only exists in group turns without time awareness; with
-    // time awareness, identity and clock arrive in a per-message reminder instead.
-    const sender = timeAware
-      ? "Each inbound message carries a <system_reminder> block with the sender's user ID, nickname and the current time."
-      : group
-        ? "Each inbound message starts with its sender as [nickname(user_id)/HH:MM:SS]."
-        : ""
+    // Identity and clock always arrive in the per-message reminder, so the body
+    // itself never carries a sender prefix.
+    const sender =
+      "Each inbound message carries a <system_reminder> block with the sender's user ID, nickname and the current time."
     const quoting =
       group && this.source().quoteReplies
         ? "Group replies quote the inbound message automatically; never write quote markers or [CQ:...] syntax yourself."
@@ -782,18 +778,12 @@ export class OneBotClient {
       for (const attachment of history.images) leading.push({ type: "image", attachment })
     }
     const durable: ContentBlock[] = []
-    // The group session is shared, so every turn names its own speaker and timestamp.
+    // Identity and clock always travel in the reminder below the body, so the body
+    // stays the words the sender typed in every chat type.
     const stamp = event.time === undefined ? Date.now() : event.time * 1000
-    // With time awareness the identity and clock sit in a system_reminder right below
-    // the message, so the message body no longer repeats them.
-    const timeAware = this.source().timeAwareness
-    const body =
-      event.message_type === "group" && !timeAware
-        ? `${stampedSender(event, stamp)}: ${text}`.trim()
-        : text
     // The current message leads, so the model reads what to answer first; group
     // history and host memory follow as reference data.
-    if (body !== "") durable.push({ type: "text", text: body })
+    if (text !== "") durable.push({ type: "text", text })
     durable.push(
       ...(await saveIncomingImages(
         this.ctx,
@@ -802,7 +792,7 @@ export class OneBotClient {
         this.source().imageHosts
       ))
     )
-    const meta: ContentBlock[] = timeAware ? [{ type: "text", text: timeReminder(event, stamp) }] : []
+    const meta: ContentBlock[] = [{ type: "text", text: timeReminder(event, stamp) }]
     const quoteBlock: ContentBlock[] = quoted === undefined ? [] : [{ type: "text", text: quoted }]
     const memory = turn?.context?.()
     const content: ContentBlock[] = [...durable, ...quoteBlock, ...meta, ...leading]

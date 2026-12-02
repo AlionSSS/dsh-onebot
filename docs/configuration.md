@@ -57,7 +57,6 @@
 | `respondToGroup` | `true` | 是否响应群聊 |
 | `groupMentionOnly` | `true` | 群聊仅在 @、引用机器人或命中关键词时响应 |
 | `groupKeywords` | `[]` | 群聊唤醒关键词，命中任意一个即响应 |
-| `timeAwareness` | `true` | 在消息后附加发送者身份、当前日期时间与星期 |
 
 ### 回复行为
 
@@ -113,7 +112,6 @@
     heartbeatTimeout: 120000
     commandPrefix: ''
     persona: ''
-    timeAwareness: true
     segmentedReply: false
     segmentedReplyPattern: '.*?[。？！~…]+|.+$'
     segmentedReplyMaxChars: 150

@@ -106,8 +106,6 @@ export interface OneBotConfig {
   commandPrefix: string
   /** Persona appended to this bot's system prompt; blank leaves it out. */
   persona: string
-  /** Add a system_reminder with the sender identity, current datetime and weekday. */
-  timeAwareness: boolean
   /** Send one final reply as several messages split by {@link segmentedReplyPattern}. */
   segmentedReply: boolean
   /** Regex whose matches become the reply parts; text between matches is dropped. */

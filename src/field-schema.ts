@@ -85,8 +85,7 @@ export const groups: readonly GroupSpec[] = [
       { key: 'respondToPrivate', kind: 'boolean' },
       { key: 'respondToGroup', kind: 'boolean' },
       { key: 'groupMentionOnly', kind: 'boolean' },
-      { key: 'groupKeywords', kind: 'lines' },
-      { key: 'timeAwareness', kind: 'boolean' }
+      { key: 'groupKeywords', kind: 'lines' }
     ]
   },
   {
