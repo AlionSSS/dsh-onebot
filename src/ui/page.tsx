@@ -16,6 +16,7 @@ import {
   type TransportMode
 } from '../config/field-schema'
 import { styles } from './styles'
+import type { GroupSpec } from '../config/fields'
 import type { ModelCatalogResult, SettingsController } from './controller'
 
 /** How often the strip re-reads the host while the page is visible. */
@@ -26,7 +27,99 @@ const SAVE_TIMEOUT_MS = 15000
 
 type Draft = Record<string, string | boolean>
 
+/** A row to scroll to and focus once its tab has rendered. */
+type FocusTarget = { readonly key: string; readonly nonce: number }
+
 type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
+
+/**
+ * The configuration groups as underline tabs. Groups are never filtered out, so
+ * the strip is stable; only their fields change with the transport mode.
+ */
+function TabBar(props: {
+  groups: readonly GroupSpec[]
+  active: string
+  t: any
+  dirtyIn: (id: string) => number
+  errorIn: (id: string) => number
+  onSelect: (id: string) => void
+}) {
+  const refs = React.useRef({} as Record<string, HTMLButtonElement | null>)
+  const barRef = React.useRef(null)
+  const [fade, setFade] = React.useState(false)
+  // A soft edge only when the strip actually scrolls; at full width it would
+  // otherwise dim the first and last labels for no reason.
+  React.useEffect(() => {
+    const node = barRef.current
+    if (node === null) return undefined
+    const measure = () => setFade(node.scrollWidth > node.clientWidth + 1)
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [props.groups.length])
+  const move = (event: any) => {
+    const index = props.groups.findIndex((group) => group.id === props.active)
+    let next: number | undefined
+    if (event.key === 'ArrowRight') next = (index + 1) % props.groups.length
+    else if (event.key === 'ArrowLeft') next = (index - 1 + props.groups.length) % props.groups.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = props.groups.length - 1
+    if (next === undefined) return
+    event.preventDefault()
+    const id = props.groups[next].id
+    props.onSelect(id)
+    refs.current[id]?.focus()
+    refs.current[id]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  return (
+    <div
+      ref={barRef}
+      role="tablist"
+      aria-label={props.t('tabsLabel')}
+      style={
+        fade
+          ? {
+              ...styles.tabBar,
+              WebkitMaskImage:
+                'linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%)',
+              maskImage:
+                'linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%)'
+            }
+          : styles.tabBar
+      }
+      onKeyDown={move}
+    >
+      {props.groups.map((group) => {
+        const active = group.id === props.active
+        const errors = props.errorIn(group.id)
+        const pending = props.dirtyIn(group.id)
+        return (
+          <button
+            key={group.id}
+            ref={(node: HTMLButtonElement | null) => {
+              refs.current[group.id] = node
+            }}
+            type="button"
+            role="tab"
+            id={`onebot-tab-${group.id}`}
+            aria-selected={active}
+            aria-controls={`onebot-tabpanel-${group.id}`}
+            tabIndex={active ? 0 : -1}
+            style={styles.tab(active)}
+            onClick={() => props.onSelect(group.id)}
+          >
+            {props.t(group.id)}
+            {errors > 0 ? (
+              <span style={styles.tabBadge(true)}>{errors}</span>
+            ) : pending > 0 ? (
+              <span style={styles.tabBadge(false)}>{pending}</span>
+            ) : null}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 /** The main-column OneBot page: the settings body inside the panel's own scroll area. */
 export function OneBotPanelPage(props: { t: any; settings: SettingsController }) {
@@ -50,7 +143,9 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     settings.getSnapshot
   )
   const [draft, setDraft] = React.useState({} as Draft)
-  const [expanded, setExpanded] = React.useState({} as Record<string, boolean>)
+  const [tab, setTab] = React.useState('connection' as string)
+  const [sessionsOpen, setSessionsOpen] = React.useState(false)
+  const [focusTarget, setFocusTarget] = React.useState(undefined as FocusTarget | undefined)
   const [confirming, setConfirming] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [notice, setNotice] = React.useState(undefined as Notice)
@@ -233,10 +328,56 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     visibleGroups
       .find((group) => group.id === id)
       ?.fields.filter((field) => dirty.includes(field.key)).length ?? 0
+  const errorIn = (id: string) =>
+    visibleGroups
+      .find((group) => group.id === id)
+      ?.fields.filter((field) => invalid.has(field.key)).length ?? 0
+  const activeGroup = visibleGroups.find((group) => group.id === tab) ?? visibleGroups[0]
+
+  /** The save bar doubles as the only way to reach a bad field on another tab. */
+  const jumpToFirstError = () => {
+    const group = visibleGroups.find((candidate) =>
+      candidate.fields.some((field) => invalid.has(field.key))
+    )
+    const field = group?.fields.find((candidate) => invalid.has(candidate.key))
+    if (group === undefined || field === undefined) return
+    setTab(group.id)
+    setFocusTarget((previous: FocusTarget | undefined) => ({
+      key: field.key,
+      nonce: (previous?.nonce ?? 0) + 1
+    }))
+  }
+
+  const pageRef = React.useRef(null)
+  const firstTab = React.useRef(true)
+  // Every tab starts at the top; landing mid-list reads as missing content.
+  // page -> panelContent -> panelScroll, the only scrolling ancestor.
+  React.useEffect(() => {
+    if (firstTab.current) {
+      firstTab.current = false
+      return
+    }
+    pageRef.current?.parentElement?.parentElement?.scrollTo?.({ top: 0 })
+  }, [tab])
+
+  // Scroll the offending row in and focus its control after a tab switch.
+  React.useEffect(() => {
+    if (focusTarget === undefined) return
+    const node = document.getElementById(`onebot-field-${focusTarget.key}`)
+    if (node === null) return
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const control = node.querySelector('input, textarea, button, select')
+    if (control !== null) (control as HTMLElement).focus()
+  }, [focusTarget])
 
   return (
-    <div style={styles.page}>
-      <h2 style={styles.heading}>{t('title')}</h2>
+    <div ref={pageRef} style={styles.page}>
+      <div style={styles.headingRow}>
+        <h2 style={styles.heading}>{t('title')}</h2>
+        <ui.Button variant="outline" onClick={() => setSessionsOpen(true)}>
+          {t('sessionAdmin')}
+        </ui.Button>
+      </div>
 
       <StatusStrip state={status} t={t} />
 
@@ -254,60 +395,56 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
         </div>
       ) : null}
 
-      {view.status === 'ready'
-        ? visibleGroups.map((group) => {
-            const open = expanded[group.id] === true
-            const pending = dirtyIn(group.id)
-            return (
-              <section key={group.id} style={styles.card}>
-                <button
-                  type="button"
-                  style={styles.groupHeader}
-                  aria-expanded={open}
-                  onClick={() =>
-                    setExpanded((previous: Record<string, boolean>) => ({
-                      ...previous,
-                      [group.id]: !open
-                    }))
-                  }
-                >
-                  <span style={styles.groupTitle}>{t(group.id)}</span>
-                  {pending === 0 ? null : (
-                    <span style={styles.groupCount}>
-                      {t('unsaved', { count: pending })}
-                    </span>
-                  )}
-                  <span style={styles.chevron(open)}>
-                    <ui.IconChevronDownOutlineRegular />
-                  </span>
-                </button>
-                {open ? (
-                  <div style={styles.groupBody}>
-                    {group.fields.map((spec, index) => (
-                      <FieldRow
-                        key={spec.key}
-                        spec={spec}
-                        first={index === 0}
-                        label={t(spec.key)}
-                        hint={t(`${spec.key}Hint`)}
-                        invalid={invalid.get(spec.key)}
-                        disabled={!editable}
-                        t={t}
-                        value={display(spec)}
-                        catalog={catalog?.ok === true ? catalog.value : undefined}
-                        catalogPending={catalog === undefined}
-                        catalogError={catalogFailure}
-                        onChange={(next: string | boolean) => edit(spec.key, next)}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </section>
-            )
-          })
-        : null}
+      {view.status === 'ready' ? (
+        <TabBar
+          groups={visibleGroups}
+          active={activeGroup?.id ?? ''}
+          t={t}
+          dirtyIn={dirtyIn}
+          errorIn={errorIn}
+          onSelect={setTab}
+        />
+      ) : null}
 
-      {view.status === 'ready' ? <SessionAdmin t={t} settings={settings} /> : null}
+      {view.status === 'ready' && activeGroup !== undefined ? (
+        <div
+          role="tabpanel"
+          id={`onebot-tabpanel-${activeGroup.id}`}
+          aria-labelledby={`onebot-tab-${activeGroup.id}`}
+          style={styles.tabPanel}
+        >
+          {activeGroup.id === 'advanced' ? (
+            <p style={styles.tabHint}>{t('advancedHint')}</p>
+          ) : null}
+          {activeGroup.fields.map((spec, index) => (
+            <div key={spec.key} id={`onebot-field-${spec.key}`}>
+              <FieldRow
+                spec={spec}
+                first={index === 0}
+                label={t(spec.key)}
+                hint={t(`${spec.key}Hint`)}
+                invalid={invalid.get(spec.key)}
+                disabled={!editable}
+                t={t}
+                value={display(spec)}
+                catalog={catalog?.ok === true ? catalog.value : undefined}
+                catalogPending={catalog === undefined}
+                catalogError={catalogFailure}
+                onChange={(next: string | boolean) => edit(spec.key, next)}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {view.status === 'ready' ? (
+        <SessionAdmin
+          t={t}
+          settings={settings}
+          open={sessionsOpen}
+          onClose={() => setSessionsOpen(false)}
+        />
+      ) : null}
 
       {view.status === 'ready' ? (
         <div ref={dockRef} style={styles.saveDock}>
@@ -326,19 +463,25 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
             </div>
           ) : (
             <div style={styles.saveBar}>
-              <p
-                style={
-                  notice?.tone === 'error'
-                    ? { ...styles.saveBarText, color: 'var(--dsw-alias-label-error)' }
-                    : styles.saveBarText
-                }
-              >
-                {notice !== undefined
-                  ? notice.text
-                  : dirty.length > 0
-                    ? t('unsaved', { count: dirty.length })
-                    : t('noChanges')}
-              </p>
+              {notice !== undefined ? (
+                <p
+                  style={
+                    notice.tone === 'error'
+                      ? { ...styles.saveBarText, color: 'var(--dsw-alias-label-error)' }
+                      : styles.saveBarText
+                  }
+                >
+                  {notice.text}
+                </p>
+              ) : invalid.size > 0 ? (
+                <button type="button" style={styles.saveBarJump} onClick={jumpToFirstError}>
+                  {t('invalidCount', { count: invalid.size })}
+                </button>
+              ) : (
+                <p style={styles.saveBarText}>
+                  {dirty.length > 0 ? t('unsaved', { count: dirty.length }) : t('noChanges')}
+                </p>
+              )}
               <ui.Button variant="outline" disabled={dirty.length === 0 || saving} onClick={discard}>
                 {t('discard')}
               </ui.Button>

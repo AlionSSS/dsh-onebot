@@ -28,6 +28,7 @@ function duration(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
+/** A read-only pair in the strip. Interaction lives on the heading action, not here. */
 function Cell(props: { label: string; value: any }) {
   return (
     <span style={styles.statusCell}>

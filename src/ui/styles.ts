@@ -34,17 +34,32 @@ export const styles = {
     minHeight: 0,
     overflowY: 'auto'
   } as const,
-  /** Matches the Plugins and Automation pages: a centred 960px column. */
+  /**
+   * Matches the Plugins and Automation pages: a centred 960px column. It is a
+   * column flex box with a full-height floor so the save dock can be pinned to
+   * the bottom even when the active tab holds only a few rows.
+   */
   panelContent: {
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: '100%',
+    boxSizing: 'border-box',
     maxWidth: 960,
     margin: '0 auto',
     padding: '28px 24px 48px'
   } as const,
   page: {
+    flex: 1,
     display: 'flex',
     flexDirection: 'column',
     gap: 16,
     paddingBottom: 24
+  } as const,
+  headingRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12
   } as const,
   heading: {
     margin: 0,
@@ -69,82 +84,143 @@ export const styles = {
             ? 'var(--dsw-alias-state-warn-label)'
             : 'var(--dsw-alias-label-secondary)'
     }) as const,
-  card: {
-    border,
-    borderRadius: 12,
-    background: 'var(--dsw-alias-bg-layer-1)',
-    overflow: 'hidden'
+  /** The group strip: underline tabs, scrollable when the window is narrow. */
+  tabBar: {
+    display: 'flex',
+    alignItems: 'stretch',
+    gap: 2,
+    borderBottom: border,
+    overflowX: 'auto',
+    scrollbarWidth: 'none'
   } as const,
-  groupHeader: {
-    width: '100%',
-    appearance: 'none',
-    border: 0,
-    background: 'none',
-    font: 'inherit',
-    color: 'inherit',
-    textAlign: 'left',
+  tab: (active: boolean) =>
+    ({
+      appearance: 'none',
+      flex: 'none',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      height: 40,
+      padding: '0 12px',
+      border: 0,
+      borderBottom: `2px solid ${active ? 'var(--dsw-alias-state-business-primary)' : 'transparent'}`,
+      marginBottom: -1,
+      background: 'none',
+      font: 'inherit',
+      fontSize: 13,
+      fontWeight: active ? 600 : 500,
+      whiteSpace: 'nowrap',
+      color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)',
+      cursor: 'pointer',
+      transition: 'color .12s'
+    }) as const,
+  tabBadge: (error: boolean) =>
+    ({
+      fontSize: 11,
+      lineHeight: '17px',
+      minWidth: 17,
+      padding: '0 5px',
+      borderRadius: 999,
+      textAlign: 'center',
+      background: error
+        ? 'var(--dsw-alias-state-error-primary)'
+        : 'var(--dsw-alias-bg-module-platform)',
+      color: error ? 'var(--dsw-alias-bg-base)' : 'var(--dsw-alias-label-tertiary)'
+    }) as const,
+  /** The active group body: no card, rows keep their own hairline rules. */
+  tabPanel: {
+    display: 'flex',
+    flexDirection: 'column',
+    paddingTop: 2
+  } as const,
+  tabHint: {
+    margin: '0 0 4px',
+    fontSize: 12,
+    lineHeight: 1.6,
+    color: 'var(--dsw-alias-label-tertiary)'
+  } as const,
+  /** Conversation drawer, opened from the live-session cell in the status strip. */
+  drawerScrim: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 100,
+    background: 'rgba(0, 0, 0, 0.28)'
+  } as const,
+  drawer: {
+    position: 'fixed',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 101,
+    width: 'min(100%, 440px)',
+    display: 'flex',
+    flexDirection: 'column',
+    borderLeft: border,
+    background: 'var(--dsw-alias-bg-layer-1)',
+    boxShadow: '-16px 0 40px rgba(0, 0, 0, 0.18)'
+  } as const,
+  drawerHeader: {
     display: 'flex',
     alignItems: 'center',
-    gap: 10,
-    padding: '12px 14px',
-    cursor: 'pointer'
+    gap: 8,
+    padding: '12px 16px',
+    borderBottom: border
   } as const,
-  groupTitle: {
+  drawerTitle: {
     flex: 1,
-    fontSize: 13,
+    margin: 0,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
     fontWeight: 600,
     color: 'var(--dsw-alias-label-primary)'
   } as const,
-  groupCount: {
-    fontSize: 11,
-    lineHeight: '17px',
-    padding: '1px 8px',
-    borderRadius: 999,
-    background: 'var(--dsw-alias-bg-module-platform)',
-    color: 'var(--dsw-alias-label-tertiary)'
-  } as const,
-  groupBody: {
-    borderTop: border,
-    padding: '4px 14px 10px'
+  drawerBody: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column'
   } as const,
   field: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
-    padding: '12px 0',
+    padding: '14px 0',
     borderTop: '1px solid var(--dsw-alias-border-l2)'
   } as const,
   fieldFirst: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
-    padding: '12px 0'
+    padding: '14px 0'
   } as const,
   fieldSwitch: {
     display: 'flex',
     alignItems: 'center',
     gap: 16,
-    padding: '12px 0',
+    padding: '14px 0',
     borderTop: '1px solid var(--dsw-alias-border-l2)'
   } as const,
   fieldSwitchFirst: {
     display: 'flex',
     alignItems: 'center',
     gap: 16,
-    padding: '12px 0'
+    padding: '14px 0'
   } as const,
   rowInline: {
     display: 'flex',
     alignItems: 'center',
     gap: 16,
-    padding: '12px 0',
+    padding: '14px 0',
     borderTop: '1px solid var(--dsw-alias-border-l2)'
   } as const,
   rowInlineFirst: {
     display: 'flex',
     alignItems: 'center',
     gap: 16,
-    padding: '12px 0'
+    padding: '14px 0'
   } as const,
   rowText: {
     flex: 1,
@@ -287,6 +363,7 @@ export const styles = {
     position: 'sticky',
     bottom: 0,
     zIndex: 2,
+    marginTop: 'auto',
     display: 'flex',
     flexDirection: 'column',
     gap: 8,
@@ -307,6 +384,21 @@ export const styles = {
     lineHeight: 1.5,
     color: 'var(--dsw-alias-label-tertiary)'
   } as const,
+  /** The error-state copy doubles as a jump to the tab holding the bad field. */
+  saveBarJump: {
+    flex: 1,
+    margin: 0,
+    padding: 0,
+    border: 0,
+    background: 'none',
+    font: 'inherit',
+    fontSize: 12,
+    lineHeight: 1.5,
+    textAlign: 'left',
+    color: 'var(--dsw-alias-label-error)',
+    textDecoration: 'underline',
+    cursor: 'pointer'
+  } as const,
   confirm: {
     display: 'flex',
     flexDirection: 'column',
@@ -326,12 +418,5 @@ export const styles = {
     display: 'flex',
     justifyContent: 'flex-end',
     gap: 8
-  } as const,
-  chevron: (open: boolean) =>
-    ({
-      flex: 'none',
-      color: 'var(--dsw-alias-label-tertiary)',
-      transform: open ? 'rotate(180deg)' : 'none',
-      transition: 'transform .16s'
-    }) as const
+  } as const
 }

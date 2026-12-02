@@ -34,8 +34,7 @@ const local = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
-    padding: '10px 14px',
-    borderTop: border
+    padding: '10px 14px'
   } as const,
   toolbarText: {
     flex: 1,
@@ -133,7 +132,7 @@ const local = {
   overlay: {
     position: 'fixed',
     inset: 0,
-    zIndex: 100,
+    zIndex: 200,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -288,10 +287,14 @@ function targetLabel(session: OneBotSessionSummary, t: any): string {
   return t('sessionPrivateLabel', { id: session.userId ?? '' })
 }
 
-/** The live session table and its transcript dialog, below the configuration groups. */
-export function SessionAdmin(props: { t: any; settings: SettingsController }) {
-  const { t, settings } = props
-  const [open, setOpen] = React.useState(false)
+/** The conversation drawer and its transcript dialog, opened from the heading action. */
+export function SessionAdmin(props: {
+  t: any
+  settings: SettingsController
+  open: boolean
+  onClose: () => void
+}) {
+  const { t, settings, open, onClose } = props
   const [list, setList] = React.useState({ phase: 'loading' } as ListState)
   const [viewing, setViewing] = React.useState(undefined as string | undefined)
   const [history, setHistory] = React.useState(undefined as HistoryState | undefined)
@@ -321,6 +324,16 @@ export function SessionAdmin(props: { t: any; settings: SettingsController }) {
     // The first open is the fetch trigger; later refreshes are explicit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settings])
+
+  // Escape closes the drawer; the transcript dialog handles its own Escape above.
+  React.useEffect(() => {
+    if (!open || viewing !== undefined) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, viewing, onClose])
 
   // Escape closes the transcript dialog, matching the backdrop click.
   React.useEffect(() => {
@@ -435,28 +448,24 @@ export function SessionAdmin(props: { t: any; settings: SettingsController }) {
         ? 'sessionConfirmNew'
         : 'sessionConfirmDelete'
 
+  if (!open) return null
+
   return (
     <>
-      <section style={styles.card}>
-        <button
-          type="button"
-          style={styles.groupHeader}
-          aria-expanded={open}
-          onClick={() => {
-            setNotice(undefined)
-            setOpen(!open)
-          }}
-        >
-          <span style={styles.groupTitle}>{t('sessionAdmin')}</span>
-          {list.phase === 'ready' ? (
-            <span style={styles.groupCount}>{sessions.length}</span>
-          ) : null}
-          <span style={styles.chevron(open)}>
-            <ui.IconChevronDownOutlineRegular />
-          </span>
-        </button>
-        {open ? (
-          <>
+      <div style={styles.drawerScrim} onMouseDown={onClose} />
+      <aside style={styles.drawer} role="dialog" aria-modal="true" aria-label={t('sessionAdmin')}>
+        <header style={styles.drawerHeader}>
+          <h3 style={styles.drawerTitle}>
+            {t('sessionAdmin')}
+            {list.phase === 'ready' ? (
+              <span style={styles.tabBadge(false)}>{sessions.length}</span>
+            ) : null}
+          </h3>
+          <ui.Button variant="outline" onClick={onClose}>
+            {t('sessionClose')}
+          </ui.Button>
+        </header>
+        <div style={styles.drawerBody}>
             <div style={local.toolbar}>
               <p
                 style={
@@ -560,9 +569,8 @@ export function SessionAdmin(props: { t: any; settings: SettingsController }) {
                 ) : null}
               </div>
             ))}
-          </>
-        ) : null}
-      </section>
+        </div>
+      </aside>
 
       {viewing === undefined || history === undefined ? null : (
         <div

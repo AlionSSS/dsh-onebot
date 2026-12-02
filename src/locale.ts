@@ -14,6 +14,8 @@ export const zh = {
   reply: '回复行为',
   access: '访问控制',
   advanced: '高级',
+  tabsLabel: '配置分组',
+  advancedHint: '这些是底层参数，通常无需改动；连接不稳定时再调整。',
 
   transport: '连接模式',
   transportHint: '正向 由本机主动连 OneBot；反向 由 OneBot 连入本机。',
@@ -104,6 +106,7 @@ export const zh = {
   saveRefused: 'Host 拒绝了这次保存：该字段可能不允许运行时修改，或配置文档是只读的。',
   saveTimeout: '保存没有在 15 秒内得到 Host 回应，已中止等待；请查看实例窗口的日志后重试。',
   unsaved: '{count} 项未保存',
+  invalidCount: '{count} 项填写有误，点击定位',
   noChanges: '没有改动',
   invalidNumber: '请输入不小于 {min} 的整数。',
   invalidRange: '请输入 {min}–{max} 之间的整数。',
@@ -186,6 +189,8 @@ export const en: Record<keyof typeof zh, string> = {
   reply: 'Replies',
   access: 'Access',
   advanced: 'Advanced',
+  tabsLabel: 'Configuration groups',
+  advancedHint: 'Low-level parameters; leave them alone unless the connection misbehaves.',
 
   transport: 'Connection mode',
   transportHint: 'Forward dials OneBot from here; reverse lets OneBot dial in.',
@@ -276,6 +281,7 @@ export const en: Record<keyof typeof zh, string> = {
   saveRefused: 'The Host refused this write: the field may not be writable at runtime, or the document is read-only.',
   saveTimeout: 'The Host did not answer the write within 15 seconds. Check the instance log and retry.',
   unsaved: '{count} unsaved',
+  invalidCount: '{count} invalid — click to locate',
   noChanges: 'No changes',
   invalidNumber: 'Enter an integer of at least {min}.',
   invalidRange: 'Enter an integer between {min} and {max}.',

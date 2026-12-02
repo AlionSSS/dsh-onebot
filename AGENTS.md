@@ -6,9 +6,6 @@ DeepSeek Harness 的 OneBot v11 适配器，把 QQ（或任何兼容 OneBot v11 
 
 - 运行环境：Node.js ESM | TypeScript ^5.9 | React 19（仅浏览器 bundle）| Cordis 插件
 - 依赖版本：宿主 DSH `^0.2.1-rc.2`；`@deepseek-ai/schemastery` 做配置 schema；`ws` 承载 WebSocket；`undici` 抓取图片
-- 构建：rolldown 三份产物 —— `lib/index.js`（Host/Node 半）、`lib/client.js`（浏览器设置页、JSX classic runtime）、`lib/index.d.ts`
-- 两个入口：`src/index.ts`（`name` / `inject` / `apply`，并作为唯一公开 barrel）、`src/client.tsx`（设置页注册）
-- 传输：正向 WebSocket（连接 OneBot 实现）与反向 WebSocket（监听 OneBot 实现），均带重连与心跳超时
 - 配置：`src/config/fields.ts` 的 `FIELD_SPECS` 是唯一登记表，`OneBotConfig`、schemastery `Config`、设置页字段行全部由它派生
 
 ## Repository Structure
