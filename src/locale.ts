@@ -18,9 +18,9 @@ export const zh = {
   tabsLabel: '页面标签',
   advancedHint: '这些是底层参数，通常无需改动；连接不稳定时再调整。',
 
-  commandsNote: '适配器自带的会话维护命令如下；它们不会进入 Agent，也不会进入宿主记忆插件。',
+  commandsNote: '适配器自带的会话维护命令如下；它们不会进入 Agent。',
   commandGovernance: '命令治理',
-  commandGovernanceHint: '关闭后所有消息都按普通对话处理。群聊中的命令需 @ 机器人。',
+  commandGovernanceHint: '启用命令，关闭后所有消息都按普通对话处理。群聊需要 @ 机器人，私聊不需要。',
   commandAdminIds: '系统管理员 ID',
   commandAdminIdsHint: '每行一个用户 ID；这些账号在群聊中可以执行命令，私聊不受角色限制。',
   commandResetRoles: '/reset 可执行角色',
@@ -213,9 +213,9 @@ export const en: Record<keyof typeof zh, string> = {
   tabsLabel: 'Page tabs',
   advancedHint: 'Low-level parameters; leave them alone unless the connection misbehaves.',
 
-  commandsNote: 'Session maintenance commands built into the adapter; they never reach the Agent or the host memory plugin.',
+  commandsNote: 'Session maintenance commands built into the adapter; they never reach the Agent.',
   commandGovernance: 'Command governance',
-  commandGovernanceHint: 'When off, every message is treated as ordinary chat. Group commands still need an @ mention.',
+  commandGovernanceHint: 'Enables commands; when off, every message is treated as ordinary chat. Group chats need an @ mention, private chats do not.',
   commandAdminIds: 'System admin IDs',
   commandAdminIdsHint: 'One user ID per line; these accounts may run commands in group chats. Private chats ignore roles.',
   commandResetRoles: '/reset roles',
