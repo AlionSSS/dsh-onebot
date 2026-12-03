@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  accessAllowed,
+  replyTriggered,
   commandAllowed,
   defaultSegmentedReplyPattern,
   messageContent,
@@ -55,22 +55,22 @@ const privateChat = (text, extra = {}) => ({
 })
 
 await test("private chat always answers without a wake prefix", () => {
-  assert.equal(accessAllowed(privateChat("hello"), { ...base, commandPrefix: "/isla " }), true)
+  assert.equal(replyTriggered(privateChat("hello"), { ...base, commandPrefix: "/isla " }), true)
 })
 
 await test("group chat requires being addressed when groupMentionOnly is true", () => {
-  assert.equal(accessAllowed(group("hello"), base), false)
+  assert.equal(replyTriggered(group("hello"), base), false)
   assert.equal(
-    accessAllowed(group([{ type: "at", data: { qq: "42" } }, { type: "text", data: { text: " hi" } }]), base),
+    replyTriggered(group([{ type: "at", data: { qq: "42" } }, { type: "text", data: { text: " hi" } }]), base),
     true
   )
-  assert.equal(accessAllowed(group("/isla hello"), { ...base, commandPrefix: "/isla " }), true)
-  assert.equal(accessAllowed(group("hello"), { ...base, groupMentionOnly: false }), true)
+  assert.equal(replyTriggered(group("/isla hello"), { ...base, commandPrefix: "/isla " }), true)
+  assert.equal(replyTriggered(group("hello"), { ...base, groupMentionOnly: false }), true)
 })
 
 await test("a bare mention of the bot is still content, so the turn runs", () => {
   const bare = group([{ type: "at", data: { qq: "42" } }])
-  assert.equal(accessAllowed(bare, base), true)
+  assert.equal(replyTriggered(bare, base), true)
   assert.equal(messageContent(bare), "[mention:self]")
   // Words next to the mention are untouched.
   assert.equal(
@@ -85,14 +85,14 @@ await test("a bare mention of the bot is still content, so the turn runs", () =>
 await test("a reply to a message the bot sent wakes the group", () => {
   const reply = group([{ type: "reply", data: { id: "99" } }, { type: "text", data: { text: " hi" } }])
   assert.equal(repliesToSelf(reply, new Set(["99"])), true)
-  assert.equal(accessAllowed(reply, base, new Set(["99"])), true)
-  assert.equal(accessAllowed(reply, base, new Set(["100"])), false)
-  assert.equal(accessAllowed(reply, base), false)
+  assert.equal(replyTriggered(reply, base, new Set(["99"])), true)
+  assert.equal(replyTriggered(reply, base, new Set(["100"])), false)
+  assert.equal(replyTriggered(reply, base), false)
 })
 
 await test("a reply segment carrying the bot as sender wakes the group", () => {
   const reply = group([{ type: "reply", data: { id: "99", sender_id: "42" } }, { type: "text", data: { text: "hi" } }])
-  assert.equal(accessAllowed(reply, base), true)
+  assert.equal(replyTriggered(reply, base), true)
 })
 
 await test("reply markers show the quoted sender when the platform provides one", () => {
@@ -121,10 +121,10 @@ await test("a quoted message drops its reply id marker when rendered as a block"
 
 await test("configured group keywords wake the group", () => {
   const config = { ...base, groupKeywords: ["小忆", "bot"] }
-  assert.equal(accessAllowed(group("小忆在吗"), config), true)
-  assert.equal(accessAllowed(group("hey BOT, help"), config), true)
-  assert.equal(accessAllowed(group("hello"), config), false)
-  assert.equal(accessAllowed(group("hello"), { ...config, groupKeywords: [" "] }), false)
+  assert.equal(replyTriggered(group("小忆在吗"), config), true)
+  assert.equal(replyTriggered(group("hey BOT, help"), config), true)
+  assert.equal(replyTriggered(group("hello"), config), false)
+  assert.equal(replyTriggered(group("hello"), { ...config, groupKeywords: [" "] }), false)
 })
 
 await test("group commands require an explicit mention, private commands do not", () => {
@@ -166,8 +166,8 @@ await test("quoteReplies controls only group reply segments", () => {
 
 await test("private and group allowlists are still enforced", () => {
   const denied = { ...base, userAccessMode: "allowlist", userIds: ["8"] }
-  assert.equal(accessAllowed(privateChat("hello"), denied), false)
-  assert.equal(accessAllowed(group([{ type: "at", data: { qq: "42" } }]), denied), false)
+  assert.equal(replyTriggered(privateChat("hello"), denied), false)
+  assert.equal(replyTriggered(group([{ type: "at", data: { qq: "42" } }]), denied), false)
 })
 
 await test("every member of a group shares one session", () => {

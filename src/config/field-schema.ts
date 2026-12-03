@@ -11,7 +11,7 @@ export {
   type FieldType,
   type GroupId,
   type GroupSpec,
-  type OneBotAccessMode,
+  type OneBotReplyMode,
   type OneBotConfig,
   type OneBotConfigPatch,
   type OneBotEditableConfig,
@@ -29,9 +29,9 @@ export interface ModelSelectionPair {
 const optionKeys: Readonly<Record<string, string>> = {
   'forward-ws': 'transportForwardWs',
   'reverse-ws': 'transportReverseWs',
-  disabled: 'accessDisabled',
-  allowlist: 'accessAllowlist',
-  blocklist: 'accessBlocklist'
+  disabled: 'replyDisabled',
+  allowlist: 'replyAllowlist',
+  blocklist: 'replyBlocklist'
 }
 
 /** Key the dictionary stores this enum id's label under. */

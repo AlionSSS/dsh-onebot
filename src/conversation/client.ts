@@ -12,7 +12,7 @@ import { SessionId, type SessionHeader } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
 import type {} from "@deepseek-ai/dsh-system-prompt"
 import {
-  accessAllowed,
+  replyTriggered,
   isId,
   isMessageEvent,
   messageContent,
@@ -340,7 +340,7 @@ export class OneBotClient {
       return
     }
     if (this.duplicate(event)) return
-    if (!accessAllowed(event, config, this.reply.sentMessageIds)) {
+    if (!replyTriggered(event, config, this.reply.sentMessageIds)) {
       // Members share one group conversation, so an unaddressed remark still
       // matters to the next turn. Nothing leaves memory here and no turn runs.
       // The queue keeps the snapshot ordered: a trigger arriving later takes
@@ -353,7 +353,7 @@ export class OneBotClient {
     const sources = imageSources(event)
     if (text === "" && sources.length === 0) return
     this.queue.enqueue(key, async () => {
-      if (!accessAllowed(event, this.source(), this.reply.sentMessageIds)) return
+      if (!replyTriggered(event, this.source(), this.reply.sentMessageIds)) return
       // The quoted message becomes its own block, so the reply id marker is dropped
       // from the body only when the platform returned the quoted content.
       const quoted = await this.quotedContext(event)

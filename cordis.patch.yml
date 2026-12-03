@@ -1,4 +1,4 @@
 # Install the OneBot v11 WebSocket bridge as a profile layer.
 - insert:
-    - id: onebot
+    - id: dsh-onebot
       name: dsh-onebot

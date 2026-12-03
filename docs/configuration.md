@@ -71,7 +71,7 @@
 | `segmentedReplyMinInterval` | `1500` | 相邻两段随机间隔下限（毫秒） |
 | `segmentedReplyMaxInterval` | `3500` | 相邻两段随机间隔上限（毫秒） |
 
-### 访问控制
+### 回复控制
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -79,6 +79,8 @@
 | `userIds` | `[]` | 用户 ID 列表 |
 | `groupAccessMode` | `disabled` | `disabled`、`allowlist` 或 `blocklist` |
 | `groupIds` | `[]` | 群 ID 列表 |
+
+这一组只决定机器人是否回复、命令是否有效，不影响任何记忆插件采集哪些会话。
 
 ### 高级
 
@@ -97,7 +99,7 @@
 ## 配置示例
 
 ```yaml
-- id: onebot
+- id: dsh-onebot
   name: dsh-onebot
   config:
     transport: forward-ws
@@ -136,13 +138,13 @@
 
 只有连接类字段（`transport`、`url`、`listenHost`、`listenPort`、`listenPath`、`accessToken`、`reverseAccessToken`、`heartbeatTimeout`）保存后会重建传输，设置页会先要求确认；其余字段下一轮消息即生效，不断开连接。两种情况都不会重建已有 Agent 会话。
 
-配置写入当前插件实例的 profile entry ID，不要求固定为 `onebot`。配置文件只读，或该 entry 没有向浏览器暴露配置时，设置页降级为只读状态面板并说明原因。
+配置写入当前插件实例的 profile entry ID，本仓库示例统一为 `dsh-onebot`。配置文件只读，或该 entry 没有向浏览器暴露配置时，设置页降级为只读状态面板并说明原因。
 
 ## 设置页
 
 设置页位于「设置 → OneBot」分区：
 
 - 顶部常驻只读连接状态：连接方式、状态、机器人账号、活跃会话、待带入消息、插件版本、最近错误。每 3 秒轮询，页面隐藏时暂停。
-- 下方按「连接 / 机器人设置 / 回复行为 / 访问控制 / 高级」分组编辑，保存时一次性提交，并带宿主 revision 校验。
+- 下方按「连接 / 机器人设置 / 回复行为 / 回复控制 / 高级」分组编辑，保存时一次性提交，并带宿主 revision 校验。
 - 连接组只显示当前模式用得上的字段（正向 WS 用地址与出站令牌，反向 WS 用监听三元组与入站令牌）。切换模式不会清掉另一模式已保存的值，两者共用同一份配置。
 - 「会话管理」列出所有 `onebot:*` 会话，可分页查看 user/assistant 文本，并执行与 `/reset`、`/new` 相同的重置/新开操作，或永久删除记录（不归档）。

@@ -34,8 +34,8 @@ export interface OneBotActionResponse<T = unknown> {
   echo?: unknown
 }
 
-/** The access-control facts the reply gates read; structural, so this module needs no configuration type. */
-interface AccessConfig {
+/** The reply-control facts the reply gates read; structural, so this module needs no configuration type. */
+interface ReplyControlConfig {
   readonly respondToPrivate: boolean
   readonly respondToGroup: boolean
   readonly groupMentionOnly: boolean
@@ -289,7 +289,7 @@ function idAllowed(
   return mode === 'allowlist' ? included : !included
 }
 
-export function replyAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+export function replyAllowed(event: OneBotMessageEvent, config: ReplyControlConfig): boolean {
   if (event.message_type === 'private') {
     if (!config.respondToPrivate) return false
   } else {
@@ -304,14 +304,14 @@ export function replyAllowed(event: OneBotMessageEvent, config: AccessConfig): b
 }
 
 /** Commands follow the reply switches and, in a group, must mention the bot. */
-export function commandAllowed(event: OneBotMessageEvent, config: AccessConfig): boolean {
+export function commandAllowed(event: OneBotMessageEvent, config: ReplyControlConfig): boolean {
   if (!replyAllowed(event, config)) return false
   return event.message_type !== 'group' || mentionsSelf(event)
 }
 
-export function accessAllowed(
+export function replyTriggered(
   event: OneBotMessageEvent,
-  config: AccessConfig,
+  config: ReplyControlConfig,
   sentMessageIds?: ReadonlySet<string>
 ): boolean {
   if (!replyAllowed(event, config)) return false

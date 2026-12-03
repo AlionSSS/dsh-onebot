@@ -20,7 +20,7 @@ export const inject = [
 export { Config, CONNECTION_FIELDS }
 export { FIELD_SPECS, defaultSegmentedReplyPattern } from "./config/fields"
 export type {
-  OneBotAccessMode,
+  OneBotReplyMode,
   OneBotConfig,
   OneBotConfigPatch,
   OneBotEditableConfig
@@ -68,7 +68,7 @@ export { createOneBotTransport } from "./protocol/transport"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./conversation/images"
 export { resolveModelSelection, type ModelSelection } from "./config/model-selection"
 export {
-  accessAllowed,
+  replyTriggered,
   commandAllowed,
   keywordMatched,
   mentionsSelf,

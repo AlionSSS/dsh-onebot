@@ -5,9 +5,9 @@ export type { OneBotTransportMode }
 /** Kept as the settings schema's name for the same union. */
 export type TransportMode = OneBotTransportMode
 
-/** Access-control modes for users and groups. */
-export const ACCESS_MODES = ["disabled", "allowlist", "blocklist"] as const
-export type OneBotAccessMode = (typeof ACCESS_MODES)[number]
+/** Reply-control modes for users and groups. */
+export const REPLY_MODES = ["disabled", "allowlist", "blocklist"] as const
+export type OneBotReplyMode = (typeof REPLY_MODES)[number]
 
 /** Default splitter: each sentence with its trailing punctuation, or the tail. */
 export const defaultSegmentedReplyPattern = ".*?[。？！~…]+|.+$"
@@ -19,7 +19,7 @@ export type FieldType = "string" | "number" | "boolean" | "strings" | "enum"
 export type FieldKind = "text" | "number" | "boolean" | "lines" | "enum" | "model" | "paragraph"
 
 /** The collapsible sections of the settings page, in reading order. */
-export const GROUP_IDS = ["connection", "bot", "reply", "access", "advanced"] as const
+export const GROUP_IDS = ["connection", "bot", "reply", "replyControl", "advanced"] as const
 export type GroupId = (typeof GROUP_IDS)[number]
 
 /**
@@ -265,35 +265,35 @@ export const FIELD_SPECS = [
     step: 1
   },
 
-  // Access control
+  // Reply control
   {
     key: "userAccessMode",
     type: "enum",
     kind: "enum",
-    group: "access",
-    options: ACCESS_MODES,
+    group: "replyControl",
+    options: REPLY_MODES,
     default: "disabled"
   },
   {
     key: "userIds",
     type: "strings",
     kind: "lines",
-    group: "access",
+    group: "replyControl",
     default: []
   },
   {
     key: "groupAccessMode",
     type: "enum",
     kind: "enum",
-    group: "access",
-    options: ACCESS_MODES,
+    group: "replyControl",
+    options: REPLY_MODES,
     default: "disabled"
   },
   {
     key: "groupIds",
     type: "strings",
     kind: "lines",
-    group: "access",
+    group: "replyControl",
     default: []
   },
 

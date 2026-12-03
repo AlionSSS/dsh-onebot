@@ -35,7 +35,7 @@ function OneBotPanelIcon({ size }: { size: number }) {
     function apply(ctx: any): void {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'onebot: settings locale')
       const t = ctx.locale.bind(NS)
-      // The form is the Host's own `onebot` entry: schema validation, revision
+      // The form is the Host's own `dsh-onebot` entry: schema validation, revision
       // fencing and read-only detection all stay on the Host side.
       const settings = createSettingsController(ctx.configForms, ENDPOINT)
       // The configuration page is a global panel: the sidebar row selects it
