@@ -5,3 +5,5 @@ tsconfig.tsbuildinfo
 .omc
 .pack-test
 *.tgz
+
+AGENTS.md
