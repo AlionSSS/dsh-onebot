@@ -372,11 +372,10 @@ export class OneBotClient {
         config.groupContextEnabled && event.message_type === "group"
           ? this.groupContext.take(event)
           : undefined
-      const selection = this.modelSelection()
       const hooks = this.ctx.get("onebotInteraction")
       // A host turn is per message even though the session outlives it: its memory
       // context and tools are removed once the reply is sent.
-      const turn = await hooks?.openTurn?.(observed, selection)
+      const turn = await hooks?.openTurn?.(observed)
       if (turn !== undefined) this.activeTurns.add(turn)
       try {
         if (this.stopped) return

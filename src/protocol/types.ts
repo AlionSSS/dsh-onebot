@@ -63,8 +63,7 @@ export interface OneBotInteraction {
     event: Readonly<Record<string, unknown>>
   ): (() => Promise<string | undefined>) | undefined
   openTurn?(
-    event: Readonly<Record<string, unknown>>,
-    selection: Readonly<{ provider: string; model: string }>
+    event: Readonly<Record<string, unknown>>
   ): Promise<OneBotTurn | undefined>
 }
 
