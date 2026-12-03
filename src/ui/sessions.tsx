@@ -45,68 +45,80 @@ const local = {
   } as const,
   row: {
     display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 12,
+    flexDirection: 'column',
+    gap: 7,
     padding: '12px 14px',
     borderTop: border,
     fontSize: 12,
     color: 'var(--dsw-alias-label-primary)'
   } as const,
-  main: {
-    flex: '1 1 0',
-    minWidth: 0,
+  headLine: {
     display: 'flex',
-    flexDirection: 'column',
-    gap: 5
-  } as const,
-  titleLine: {
-    display: 'flex',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     minWidth: 0
   } as const,
   target: {
+    flex: '0 1 auto',
     minWidth: 0,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
+    fontSize: 13,
+    lineHeight: 1.4,
     fontWeight: 600
   } as const,
   robot: {
+    flex: 'none',
+    marginLeft: 'auto',
     fontSize: 11,
+    fontVariantNumeric: 'tabular-nums',
     color: 'var(--dsw-alias-label-tertiary)'
   } as const,
   metaLine: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: '2px 12px',
+    gap: '2px 14px',
     fontSize: 11,
     color: 'var(--dsw-alias-label-secondary)'
   } as const,
   badge: (live: boolean) =>
     ({
+      flex: 'none',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 5,
       fontSize: 11,
       lineHeight: '17px',
-      padding: '1px 8px',
+      padding: '0 8px',
       borderRadius: 999,
       background: 'var(--dsw-alias-bg-module-platform)',
       color: live
         ? 'var(--dsw-alias-state-success-label)'
         : 'var(--dsw-alias-label-tertiary)'
     }) as const,
+  badgeDot: (live: boolean) =>
+    ({
+      flex: 'none',
+      width: 6,
+      height: 6,
+      borderRadius: 999,
+      background: live
+        ? 'var(--dsw-alias-state-success-primary)'
+        : 'var(--dsw-alias-label-tertiary)'
+    }) as const,
   actions: {
     display: 'flex',
-    flexWrap: 'nowrap',
-    flex: '0 0 auto',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: 6,
-    marginLeft: 'auto'
+    paddingTop: 1
   } as const,
   confirm: {
+    margin: '0 14px 12px',
     padding: '12px 14px',
-    borderTop: border,
+    border,
+    borderRadius: 10,
     background: 'var(--dsw-alias-bg-layer-2)',
     display: 'flex',
     flexDirection: 'column',
@@ -492,24 +504,25 @@ export function SessionAdmin(props: {
             {sessions.map((session: OneBotSessionSummary) => (
               <div key={session.id}>
                 <div style={local.row}>
-                  <div style={local.main}>
-                    <div style={local.titleLine}>
-                      <span style={local.target} title={targetLabel(session, t)}>
-                        {targetLabel(session, t)}
-                      </span>
-                      <span style={local.robot}>{session.selfId}</span>
-                      <span style={local.badge(session.live)}>
-                        {session.live ? t('sessionLive') : t('sessionStored')}
-                      </span>
-                    </div>
-                    <div style={local.metaLine}>
-                      <span>
-                        {t('sessionCreated')} {formatTime(session.createdAt)}
-                      </span>
-                      <span>
-                        {t('sessionSize')} {formatBytes(session.sizeBytes)}
-                      </span>
-                    </div>
+                  <div style={local.headLine}>
+                    <span style={local.target} title={targetLabel(session, t)}>
+                      {targetLabel(session, t)}
+                    </span>
+                    <span style={local.badge(session.live)}>
+                      <span style={local.badgeDot(session.live)} />
+                      {session.live ? t('sessionLive') : t('sessionStored')}
+                    </span>
+                    <span style={local.robot}>
+                      {t('sessionBotId')} {session.selfId}
+                    </span>
+                  </div>
+                  <div style={local.metaLine}>
+                    <span>
+                      {t('sessionCreated')} {formatTime(session.createdAt)}
+                    </span>
+                    <span>
+                      {t('sessionSize')} {formatBytes(session.sizeBytes)}
+                    </span>
                   </div>
                   <div style={local.actions}>
                     <ui.Button variant="outline" onClick={() => void loadHistory(session.id)}>
