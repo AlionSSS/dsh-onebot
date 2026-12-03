@@ -9,6 +9,10 @@ export type TransportMode = OneBotTransportMode
 export const REPLY_MODES = ["disabled", "allowlist", "blocklist"] as const
 export type OneBotReplyMode = (typeof REPLY_MODES)[number]
 
+/** Roles that may run one adapter command. */
+export const COMMAND_ROLES = ["owner", "admin", "systemAdmin"] as const
+export type CommandRole = (typeof COMMAND_ROLES)[number]
+
 /** Default splitter: each sentence with its trailing punctuation, or the tail. */
 export const defaultSegmentedReplyPattern = ".*?[。？！~…]+|.+$"
 
@@ -16,10 +20,18 @@ export const defaultSegmentedReplyPattern = ".*?[。？！~…]+|.+$"
 export type FieldType = "string" | "number" | "boolean" | "strings" | "enum"
 
 /** How one configuration value is edited and rendered. */
-export type FieldKind = "text" | "number" | "boolean" | "lines" | "enum" | "model" | "paragraph"
+export type FieldKind =
+  | "text"
+  | "number"
+  | "boolean"
+  | "lines"
+  | "enum"
+  | "model"
+  | "paragraph"
+  | "roles"
 
 /** The collapsible sections of the settings page, in reading order. */
-export const GROUP_IDS = ["connection", "bot", "reply", "replyControl", "advanced"] as const
+export const GROUP_IDS = ["connection", "bot", "reply", "replyControl", "advanced", "commands"] as const
 export type GroupId = (typeof GROUP_IDS)[number]
 
 /**
@@ -323,6 +335,38 @@ export const FIELD_SPECS = [
     kind: "lines",
     group: "advanced",
     default: []
+  },
+
+  // Command governance
+  {
+    key: "commandGovernance",
+    type: "boolean",
+    kind: "boolean",
+    group: "commands",
+    default: true
+  },
+  {
+    key: "commandAdminIds",
+    type: "strings",
+    kind: "lines",
+    group: "commands",
+    default: []
+  },
+  {
+    key: "commandResetRoles",
+    type: "strings",
+    kind: "roles",
+    group: "commands",
+    options: COMMAND_ROLES,
+    default: ["systemAdmin"]
+  },
+  {
+    key: "commandNewRoles",
+    type: "strings",
+    kind: "roles",
+    group: "commands",
+    options: COMMAND_ROLES,
+    default: ["systemAdmin"]
   }
 ] as const satisfies readonly FieldSpec[]
 

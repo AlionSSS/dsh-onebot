@@ -84,6 +84,7 @@ export function parseModelRoute(route: string): ModelSelectionPair | undefined {
 export function formatValue(field: FieldSpec, value: unknown): string | boolean {
   if (field.kind === 'boolean') return value === true
   if (field.kind === 'lines') return Array.isArray(value) ? value.join('\n') : ''
+  if (field.kind === 'roles') return Array.isArray(value) ? value.join(',') : ''
   if (field.kind === 'model') {
     const pair = (value ?? {}) as Partial<ModelSelectionPair>
     return modelRoute(pair.provider ?? '', pair.model ?? '')
@@ -100,6 +101,8 @@ export function parseValue(field: FieldSpec, draft: string | boolean): unknown {
   if (field.kind === 'model') return parseModelRoute(draft)
   if (field.kind === 'lines')
     return [...new Set(draft.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))]
+  if (field.kind === 'roles')
+    return [...new Set(draft.split(',').map((id) => id.trim()).filter((id) => field.options?.includes(id)))]
   if (field.kind === 'enum') return field.options?.includes(draft) ? draft : undefined
   if (field.kind === 'paragraph') return draft
   if (field.kind === 'text')
@@ -121,6 +124,12 @@ export function changed(field: FieldSpec, draft: string | boolean, stored: unkno
   }
   const parsed = parseValue(field, draft)
   if (parsed === undefined) return true
+  if (field.kind === 'roles') {
+    const order = (left: string, right: string) => left.localeCompare(right)
+    const next = Array.isArray(parsed) ? parsed.map(String).sort(order) : []
+    const previous = Array.isArray(stored) ? stored.map(String).sort(order) : []
+    return JSON.stringify(next) !== JSON.stringify(previous)
+  }
   if (field.kind === 'lines') return JSON.stringify(parsed) !== JSON.stringify(stored ?? [])
   return parsed !== stored
 }

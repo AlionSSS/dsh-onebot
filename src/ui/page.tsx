@@ -1,4 +1,5 @@
 import { React, ui } from './runtime'
+import { CommandsPanel } from './commands'
 import { FieldRow } from './fields'
 import { SessionAdmin } from './sessions'
 import { StatusStrip, type StatusState } from './status'
@@ -24,6 +25,9 @@ const POLL_MS = 3000
 
 /** A write that has not settled by now is reported instead of spinning forever. */
 const SAVE_TIMEOUT_MS = 15000
+
+/** The group that renders the command reference under its governance row. */
+const COMMANDS_GROUP = 'commands'
 
 type Draft = Record<string, string | boolean>
 
@@ -263,6 +267,20 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     setDraft((previous: Draft) => ({ ...previous, [key]: next }))
   }
 
+  /** Roles currently allowed to run one adapter command. */
+  const rolesOf = (key: string): string[] => {
+    const spec = fieldOf(key)
+    if (spec === undefined) return []
+    const parsed = parseValue(spec, display(spec))
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  }
+  const toggleRole = (key: string, role: string, on: boolean) => {
+    const next = new Set(rolesOf(key))
+    if (on) next.add(role)
+    else next.delete(role)
+    edit(key, [...next].join(','))
+  }
+
   const commit = async () => {
     const ops: { op: 'set'; path: string[]; value: unknown }[] = []
     for (const key of dirty) {
@@ -416,24 +434,34 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
           {activeGroup.id === 'advanced' ? (
             <p style={styles.tabHint}>{t('advancedHint')}</p>
           ) : null}
-          {activeGroup.fields.map((spec, index) => (
-            <div key={spec.key} id={`onebot-field-${spec.key}`}>
-              <FieldRow
-                spec={spec}
-                first={index === 0}
-                label={t(spec.key)}
-                hint={t(`${spec.key}Hint`)}
-                invalid={invalid.get(spec.key)}
-                disabled={!editable}
-                t={t}
-                value={display(spec)}
-                catalog={catalog?.ok === true ? catalog.value : undefined}
-                catalogPending={catalog === undefined}
-                catalogError={catalogFailure}
-                onChange={(next: string | boolean) => edit(spec.key, next)}
-              />
-            </div>
-          ))}
+          {activeGroup.fields
+            .filter((spec) => spec.kind !== 'roles')
+            .map((spec, index) => (
+              <div key={spec.key} id={`onebot-field-${spec.key}`}>
+                <FieldRow
+                  spec={spec}
+                  first={index === 0}
+                  label={t(spec.key)}
+                  hint={t(`${spec.key}Hint`)}
+                  invalid={invalid.get(spec.key)}
+                  disabled={!editable}
+                  t={t}
+                  value={display(spec)}
+                  catalog={catalog?.ok === true ? catalog.value : undefined}
+                  catalogPending={catalog === undefined}
+                  catalogError={catalogFailure}
+                  onChange={(next: string | boolean) => edit(spec.key, next)}
+                />
+              </div>
+            ))}
+          {activeGroup.id === COMMANDS_GROUP ? (
+            <CommandsPanel
+              t={t}
+              disabled={!editable}
+              rolesOf={rolesOf}
+              onToggleRole={toggleRole}
+            />
+          ) : null}
         </div>
       ) : null}
 

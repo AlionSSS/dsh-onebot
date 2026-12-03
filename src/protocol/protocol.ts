@@ -303,6 +303,32 @@ export function replyAllowed(event: OneBotMessageEvent, config: ReplyControlConf
   return true
 }
 
+/** Group role the platform reported for the sender, when it sent one. */
+function senderRole(event: OneBotMessageEvent): 'owner' | 'admin' | 'member' | undefined {
+  const sender = event.raw.sender
+  const role =
+    sender !== null && typeof sender === 'object' ? (sender as { role?: unknown }).role : undefined
+  return role === 'owner' || role === 'admin' || role === 'member' ? role : undefined
+}
+
+/**
+ * Whether the sender holds one of the roles allowed to run a command. Private
+ * chats are always allowed; in a group, the system admin role is matched by the
+ * configured user id list and the group roles come from the platform.
+ */
+export function commandRoleAllowed(
+  event: OneBotMessageEvent,
+  roles: readonly string[],
+  adminIds: readonly string[]
+): boolean {
+  if (event.message_type !== 'group') return true
+  if (roles.includes('systemAdmin') && adminIds.includes(String(event.user_id))) return true
+  const role = senderRole(event)
+  if (role === 'owner') return roles.includes('owner')
+  if (role === 'admin') return roles.includes('admin')
+  return false
+}
+
 /** Commands follow the reply switches and, in a group, must mention the bot. */
 export function commandAllowed(event: OneBotMessageEvent, config: ReplyControlConfig): boolean {
   if (!replyAllowed(event, config)) return false

@@ -418,5 +418,54 @@ export const styles = {
     display: 'flex',
     justifyContent: 'flex-end',
     gap: 8
+  } as const,
+  /** One read-only command entry: text on the left, role checkboxes on the right. */
+  commandRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    padding: '10px 0',
+    borderBottom: border
+  } as const,
+  commandText: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2
+  } as const,
+  roleGroup: {
+    flex: 'none',
+    display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: '4px 10px'
+  } as const,
+  roleOption: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    fontSize: 12,
+    lineHeight: '18px',
+    color: 'var(--dsw-alias-label-secondary)',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap'
+  } as const,
+  roleCheckbox: {
+    width: 14,
+    height: 14,
+    margin: 0,
+    accentColor: 'var(--dsw-alias-state-business-primary)',
+    cursor: 'inherit'
+  } as const,
+  code: {
+    display: 'block',
+    padding: '6px 8px',
+    borderRadius: 6,
+    background: 'var(--dsw-alias-bg-layer-1)',
+    color: 'var(--dsw-alias-label-primary)',
+    fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+    fontSize: 12,
+    overflowWrap: 'anywhere'
   } as const
 }

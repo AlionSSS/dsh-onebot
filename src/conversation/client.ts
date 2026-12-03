@@ -19,6 +19,7 @@ import {
   messageText,
   parseEvent,
   commandAllowed,
+  commandRoleAllowed,
   replyAllowed,
   senderName,
   quotedMessageId,
@@ -299,45 +300,53 @@ export class OneBotClient {
     const config = this.source()
     if (!replyAllowed(event, config)) return
     const key = sessionKey(event)
-    // Local session maintenance never reaches the interaction hook or the Agent.
-    const control = sessionControlOf(messageText(event))
-    if (control !== undefined) {
-      if (event.message_type === "private" && event.sub_type !== "friend") return
-      if (!commandAllowed(event, config)) return
-      if (event.message_id === undefined || this.duplicate(event)) return
-      this.queue.enqueue(key, async () => {
-        const text = await this.runSessionControl(event, key, control)
-        if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
-          await this.reply.send(event, [{ type: "text", data: { text } }], false)
-      })
-      return
-    }
-    const interaction = this.ctx.get("onebotInteraction")
-    let command
-    try {
-      command = interaction?.command?.(observed)
-    } catch {
-      this.ctx.logger.warn("onebot: interaction command classification failed")
-      return
-    }
-    if (command !== undefined) {
-      if (event.message_type === "private" && event.sub_type !== "friend") return
-      if (!commandAllowed(event, config)) return
-      if (event.message_id === undefined || this.duplicate(event)) return
-      // Start the command in ingress order; only its delivery waits on earlier Agent replies.
-      const response = this.runCommand(command)
-      this.queue.enqueue(key, async () => {
-        const text = await response
-        if (
-          text &&
-          !this.stopped &&
-          this.ctx.get("onebotInteraction") === interaction &&
-          replyAllowed(event, this.source())
-        ) {
-          await this.reply.send(event, [{ type: "text", data: { text } }], false)
-        }
-      })
-      return
+    // Governance off leaves every slash line to the ordinary chat path.
+    if (config.commandGovernance) {
+      // Local session maintenance never reaches the interaction hook or the Agent.
+      const control = sessionControlOf(messageText(event))
+      if (control !== undefined) {
+        if (event.message_type === "private" && event.sub_type !== "friend") return
+        if (!commandAllowed(event, config)) return
+        const roles = control === "reset" ? config.commandResetRoles : config.commandNewRoles
+        if (!commandRoleAllowed(event, roles, config.commandAdminIds)) return
+        if (event.message_id === undefined || this.duplicate(event)) return
+        this.queue.enqueue(key, async () => {
+          const text = await this.runSessionControl(key, control)
+          if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
+            await this.reply.send(event, [{ type: "text", data: { text } }], false)
+        })
+        return
+      }
+      const interaction = this.ctx.get("onebotInteraction")
+      let command
+      try {
+        command = interaction?.command?.(observed)
+      } catch {
+        this.ctx.logger.warn("onebot: interaction command classification failed")
+        return
+      }
+      if (command !== undefined) {
+        if (event.message_type === "private" && event.sub_type !== "friend") return
+        if (!commandAllowed(event, config)) return
+        // Host commands have no row of their own, so group chats keep the
+        // system-admin default and leave finer policy to the host plugin.
+        if (!commandRoleAllowed(event, ["systemAdmin"], config.commandAdminIds)) return
+        if (event.message_id === undefined || this.duplicate(event)) return
+        // Start the command in ingress order; only its delivery waits on earlier Agent replies.
+        const response = this.runCommand(command)
+        this.queue.enqueue(key, async () => {
+          const text = await response
+          if (
+            text &&
+            !this.stopped &&
+            this.ctx.get("onebotInteraction") === interaction &&
+            replyAllowed(event, this.source())
+          ) {
+            await this.reply.send(event, [{ type: "text", data: { text } }], false)
+          }
+        })
+        return
+      }
     }
     if (this.duplicate(event)) return
     if (!replyTriggered(event, config, this.reply.sentMessageIds)) {
@@ -423,21 +432,13 @@ export class OneBotClient {
 
   /**
    * `/reset` drops the conversation for this chat; `/new` starts an empty one
-   * and archives the previous store first. Both are destructive, so a group
-   * requires the sender to be its owner or an admin.
+   * and archives the previous store first. Role authorization already ran in
+   * `commandAllowed`, so this only performs the action.
    */
   private async runSessionControl(
-    event: OneBotMessageEvent,
     key: string,
     action: SessionControlAction
   ): Promise<string> {
-    const sender = event.raw.sender
-    const role =
-      sender !== null && typeof sender === "object" && "role" in sender
-        ? (sender as { role?: unknown }).role
-        : undefined
-    if (event.message_type === "group" && role !== "owner" && role !== "admin")
-      return "只有群主或管理员可以重置会话。"
     const dropped = await this.applySessionControl(key, action)
     return action === "reset"
       ? `会话已清空${dropped.removed ? "（含落盘记录）" : ""}，下一条消息起从零开始。`

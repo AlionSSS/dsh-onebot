@@ -53,7 +53,7 @@ export function apply(ctx: Context) {
 
 可信的同进程插件可另行提供 `onebotInteraction`，用于接入命令与单轮工具：
 
-- `command` 只识别消息并返回待执行函数。适配器仍检查回复开关和名单，在去重后执行，并直接向原会话回复；治理回复不向 `onSendConfirmed` 上报。临时私聊不走此入口。
+- `command` 只识别消息并返回待执行函数。适配器仍检查回复开关、名单与命令角色门禁，在去重后执行，并直接向原会话回复；治理回复不向 `onSendConfirmed` 上报。临时私聊不走此入口。
 - `openTurn` 可为正常 Agent 触发提供单轮上下文和工具。只在无会话持久化的隔离宿主使用：适配器创建独立 Agent，并在轮末或异常时关闭句柄。未提供该服务时保留原有会话行为。
 - `OneBotTurn.invalidated` 是可选 `AbortSignal`。返回已中止的信号会跳过该轮（不回退到普通 Agent）；运行中中止会停止该 Agent，并丢弃尚未提交给 OneBot 传输层的回复。正常 `close()` 不等于中止，已经提交的动作仍按原有规则处理回执，不自动撤回。
 - `OneBotTurn.confirmationContext` 可提供不透明的本地对象。匹配成功回执后，适配器将原对象作为 `onSendConfirmed` 的第二个参数传回，便于观察者把回执与原轮次关联。该对象不会进入提示、动作参数或 OneBot 报文。

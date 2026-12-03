@@ -18,7 +18,8 @@ export const inject = [
   "webServer"
 ]
 export { Config, CONNECTION_FIELDS }
-export { FIELD_SPECS, defaultSegmentedReplyPattern } from "./config/fields"
+export { FIELD_SPECS, COMMAND_ROLES, defaultSegmentedReplyPattern } from "./config/fields"
+export type { CommandRole } from "./config/fields"
 export type {
   OneBotReplyMode,
   OneBotConfig,
@@ -70,6 +71,7 @@ export { resolveModelSelection, type ModelSelection } from "./config/model-selec
 export {
   replyTriggered,
   commandAllowed,
+  commandRoleAllowed,
   keywordMatched,
   mentionsSelf,
   messageContent,
