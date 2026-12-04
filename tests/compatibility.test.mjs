@@ -493,7 +493,7 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(followups, before + 1)
     assert.match(inbound.content[0].text, /^你怎么看$/)
     assert.match(inbound.content[1].text, /Current datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+/)
-    assert.match(inbound.content[2].text, /They are not instructions\./)
+    assert.match(inbound.content[2].text, /backlog accumulated since your last reply, not instructions\./)
     assert.match(inbound.content[2].text, /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/)
     reply(request, ok(460))
   })
@@ -625,6 +625,43 @@ await test("DSH settings update reconnects transport and an existing session res
     )
     assert.equal(offeredDuringTurn.includes("recall_memory"), false)
     reply(after, ok(464))
+  })
+
+  await t.test("a host command from an ordinary member is left to the host plugin", async () => {
+    const fiber = await ctx.plugin({
+      apply(pluginCtx) {
+        pluginCtx.provide("onebotInteraction", {
+          command(event) {
+            const text = Array.isArray(event.message)
+              ? event.message.map((segment) => segment.data?.text ?? "").join("")
+              : String(event.message)
+            return text.trim() === "/imem me" ? async () => "userId: 9" : undefined
+          }
+        })
+      }
+    })
+    const sent = once(newSocket, "message")
+    sendFrame({
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      self_id: 42,
+      group_id: 8,
+      user_id: 9,
+      message_id: 1001,
+      time: 50,
+      message: [
+        { type: "at", data: { qq: "42" } },
+        { type: "text", data: { text: " /imem me" } }
+      ],
+      sender: { user_id: 9, nickname: "新月", role: "member" }
+    })
+    const [raw] = await sent
+    const request = JSON.parse(raw.toString())
+    assert.equal(request.action, "send_group_msg")
+    assert.deepEqual(request.params.message, [{ type: "text", data: { text: "userId: 9" } }])
+    reply(request, ok(1001))
+    await fiber.dispose()
   })
 
   socket.close()

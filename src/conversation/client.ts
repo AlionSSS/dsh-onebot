@@ -328,9 +328,8 @@ export class OneBotClient {
       if (command !== undefined) {
         if (event.message_type === "private" && event.sub_type !== "friend") return
         if (!commandAllowed(event, config)) return
-        // Host commands have no row of their own, so group chats keep the
-        // system-admin default and leave finer policy to the host plugin.
-        if (!commandRoleAllowed(event, ["systemAdmin"], config.commandAdminIds)) return
+        // Host commands are authorized by the plugin that provides them; the
+        // adapter only decides which chats see them at all.
         if (event.message_id === undefined || this.duplicate(event)) return
         // Start the command in ingress order; only its delivery waits on earlier Agent replies.
         const response = this.runCommand(command)

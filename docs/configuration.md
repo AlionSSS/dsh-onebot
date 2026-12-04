@@ -99,7 +99,7 @@
 | `commandResetRoles` | `["systemAdmin"]` | 允许执行 `/reset` 的角色，可多选 `owner`、`admin`、`systemAdmin` |
 | `commandNewRoles` | `["systemAdmin"]` | 允许执行 `/new` 的角色，可多选 `owner`、`admin`、`systemAdmin` |
 
-这一组的标签页在每条命令右侧提供「群主 / 群管理 / 系统管理员」多选框，悬停可查看该角色的说明。私聊命令不受角色限制；群聊命令仍需 @ 机器人，宿主插件命令默认只允许系统管理员（`commandAdminIds` 中的账号）执行。
+这一组的标签页在每条命令右侧提供「群主 / 群管理 / 系统管理员」多选框，悬停可查看该角色的说明。私聊命令不受角色限制；群聊命令仍需 @ 机器人。角色与 `commandAdminIds` 只约束适配器自带的 `/reset`、`/new`；宿主插件提供的命令（如 `/imem`）由该插件自行鉴权，适配器只决定哪些会话能看到它。
 
 列表类字段在设置页中每行一项，保存时去除空白并去重。
 
