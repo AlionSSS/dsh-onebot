@@ -67,7 +67,12 @@ export {
 export { registerOneBotStatusGateway } from "./gateway"
 export { createOneBotTransport } from "./protocol/transport"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./conversation/images"
-export { resolveModelSelection, type ModelSelection } from "./config/model-selection"
+export {
+  hasMutableRoute,
+  pinModelSelection,
+  resolveModelSelection,
+  type ModelSelection
+} from "./config/model-selection"
 export {
   replyTriggered,
   commandAllowed,

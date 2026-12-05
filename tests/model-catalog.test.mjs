@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createModelCatalogReader } from "../lib/index.js"
+import { createModelCatalogReader, hasMutableRoute, pinModelSelection } from "../lib/index.js"
 
 const context = (llm, selection = { provider: "deepseek", model: "deepseek-chat" }) => ({
   get: (name) => (name === "llm" ? llm : undefined),
@@ -85,4 +85,42 @@ await test("answers are shared for the cache window", async () => {
   await fresh()
   await fresh()
   assert.equal(calls, 3)
+})
+
+await test("a session recorded on another route is switched to the configured one", async () => {
+  const selected = []
+  const agent = {
+    model: {
+      current: () => ({ provider: "xiaomi", model: "mimo-v2.6-flash" }),
+      select: (selection) => selected.push(selection)
+    }
+  }
+  const switched = pinModelSelection(agent, { provider: "intern-ai", model: "Sage-S2.1-Flash" })
+  assert.equal(switched, true)
+  assert.deepEqual(selected, [{ provider: "intern-ai", model: "Sage-S2.1-Flash" }])
+})
+
+await test("a session already on the configured route is left untouched", async () => {
+  const selected = []
+  const agent = {
+    model: {
+      current: () => ({ provider: "intern-ai", model: "Sage-S2.1-Flash" }),
+      select: (selection) => selected.push(selection)
+    }
+  }
+  const switched = pinModelSelection(agent, { provider: "intern-ai", model: "Sage-S2.1-Flash" })
+  assert.equal(switched, false)
+  assert.deepEqual(selected, [])
+})
+
+await test("an agent without a mutable route is tolerated", async () => {
+  assert.equal(pinModelSelection({ id: "s" }, { provider: "a", model: "b" }), false)
+})
+
+await test("only a host with a switchable route is detected", async () => {
+  const mutable = { model: { current: () => undefined, select: () => {} } }
+  assert.equal(hasMutableRoute(mutable), true)
+  assert.equal(hasMutableRoute({ model: { current: () => undefined } }), false)
+  assert.equal(hasMutableRoute({ id: "s" }), false)
+  assert.equal(hasMutableRoute(undefined), false)
 })

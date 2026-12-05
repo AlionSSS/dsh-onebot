@@ -30,7 +30,12 @@ import {
 } from "../protocol/protocol"
 import { saveIncomingImages } from "./images"
 import { GroupContext, groupContextKeyOf, type GroupHistory } from "./group-context"
-import { resolveModelSelection, type ModelSelection } from "../config/model-selection"
+import {
+  hasMutableRoute,
+  pinModelSelection,
+  resolveModelSelection,
+  type ModelSelection
+} from "../config/model-selection"
 import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
@@ -539,10 +544,16 @@ export class OneBotClient {
     const selection = this.modelSelection()
     const sessionId = SessionId(key)
     let setupScope: Context | undefined
-    const setup: AgentSetup = (agentCtx) => {
+    const setup: AgentSetup = (agentCtx, agent) => {
       setupScope = agentCtx
-      const selected: ModelSelectionRef = { current: selection, assembled: undefined }
-      installModelSelection(agentCtx, selected)
+      // A host with a mutable route pins the configured model itself, so the reference
+      // below is skipped: on 0.2.2 it no longer rewrites the route and would only insert
+      // a "[model changed]" user message into the conversation. Older hosts have no route
+      // to pin and rewrite every request from the reference instead.
+      if (!hasMutableRoute(agent)) {
+        const selected: ModelSelectionRef = { current: selection, assembled: undefined }
+        installModelSelection(agentCtx, selected)
+      }
       // The persona is per-bot configuration, so it is a scoped section read on every
       // assembly: saving a new value applies from the next message without a new session.
       agentCtx.systemPrompt.section({
@@ -626,6 +637,12 @@ export class OneBotClient {
     await agent.whenIdle()
     if (this.stopped) throw new Error("onebot: client is stopped")
     if (invalidated?.aborted) return
+    // A resumed session keeps the route its recorded request headers folded into the
+    // session projection, so saving a new model never reaches an old conversation on
+    // its own. Pin the configured route before the turn starts: the step that follows
+    // reads this selection, and a switch appends the usual model-changed notice.
+    const wanted = this.modelSelection()
+    pinModelSelection(agent, wanted)
     // Group history and host memory are context for this message only; the durable
     // part is the sender-prefixed body plus the images this message carried.
     const leading: ContentBlock[] = []
