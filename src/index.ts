@@ -111,6 +111,14 @@ export {
   type OneBotTranscriptItem,
   type StoredSessionEvent
 } from "./conversation/session-admin"
+export {
+  SESSION_WORKSPACE_TITLE,
+  ensureSessionWorkspace,
+  sessionTitleOf,
+  sessionWorkspaceDirectory,
+  type SessionWorkspace,
+  type SessionWorkspaceRegistry
+} from "./conversation/session-workspace"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())

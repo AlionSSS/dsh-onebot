@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   pageTranscript,
   parseOneBotSessionId,
+  sessionTitleOf,
   transcriptOf
 } from "../lib/index.js"
 
@@ -29,6 +30,13 @@ await test("session ids split back into their conversation", () => {
   })
   assert.equal(parseOneBotSessionId("session-08d1f2"), undefined)
   assert.equal(parseOneBotSessionId("onebot:42:other:private:-:-:7"), undefined)
+})
+
+await test("session titles mirror the settings page labels", () => {
+  assert.equal(sessionTitleOf(groupId), "群聊 960524757")
+  assert.equal(sessionTitleOf(privateId), "私聊 444066154")
+  assert.equal(sessionTitleOf(temporaryId), "临时 444066154（群聊 755123456）")
+  assert.equal(sessionTitleOf("session-08d1f2"), undefined)
 })
 
 await test("the transcript hides replaced context and tool-only turns", () => {

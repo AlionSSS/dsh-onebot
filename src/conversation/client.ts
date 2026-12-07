@@ -40,6 +40,12 @@ import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import {
+  ensureSessionWorkspace,
+  sessionTitleOf,
+  sessionWorkspaceDirectory,
+  type SessionWorkspace
+} from "./session-workspace"
+import {
   pageTranscript,
   parseOneBotSessionId,
   transcriptOf,
@@ -539,6 +545,31 @@ export class OneBotClient {
     return creation
   }
 
+  /**
+   * Give the conversation a stable name in the host's session list. A title
+   * written by the user (or a title provider) is never overwritten, and hosts
+   * that do not expose the session surface are left untouched.
+   */
+  private titleSession(key: string, entry: SessionEntry): void {
+    const title = sessionTitleOf(key)
+    if (title === undefined) return
+    const session = entry.handle.agent.session as
+      | {
+          snapshotEvents?: () => readonly { type: string }[]
+          append?: (type: string, data: unknown) => unknown
+        }
+      | undefined
+    if (session?.append === undefined) return
+    try {
+      if (session.snapshotEvents?.().some((event) => event.type === "session/title") === true) return
+      session.append("session/title", { title, messageSeqs: [], source: { kind: "user" } })
+    } catch (error) {
+      this.ctx.logger.warn(
+        `onebot: failed to title the session: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+
   private async createSession(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
     if (this.stopped) throw new Error("onebot: client is stopped")
     const selection = this.modelSelection()
@@ -582,15 +613,39 @@ export class OneBotClient {
       persistence === undefined
         ? false
         : (await persistence.list()).some((snapshot) => snapshot.header.id === sessionId)
+    // A new conversation owns the dedicated workspace directory as its cwd, so the
+    // host accounts it to the "OneBot" group; a resume keeps the stored header.
+    let workspace: SessionWorkspace | undefined
+    let cwd = process.cwd()
+    if (!exists) {
+      try {
+        workspace = await ensureSessionWorkspace(this.ctx)
+        if (workspace !== undefined) cwd = sessionWorkspaceDirectory()
+      } catch (error) {
+        this.ctx.logger.warn(
+          `onebot: session workspace unavailable: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
     const handle = exists
       ? await this.ctx.agents.resume({ resumeSessionId: sessionId, ...options })
-      : await this.ctx.agents.create({ sessionId, meta: { cwd: process.cwd() }, ...options })
+      : await this.ctx.agents.create({ sessionId, meta: { cwd }, ...options })
     if (this.stopped) {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
     }
     const entry: SessionEntry = { handle, ...(setupScope === undefined ? {} : { scope: setupScope }) }
     this.sessions.set(key, entry)
+    this.titleSession(key, entry)
+    if (workspace !== undefined) {
+      try {
+        await workspace.attachSession(sessionId)
+      } catch (error) {
+        this.ctx.logger.warn(
+          `onebot: failed to group the session: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
     return entry
   }
 
