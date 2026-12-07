@@ -968,9 +968,13 @@ export class OneBotClient {
    * Mask the host globals this scope inherits. Unchecked means denied: the
    * allowlist is always applied, and an empty one hides every global tool. Names
    * the running host no longer registers are dropped instead of failing setup.
+   *
+   * A conversation a DSH surface opened is masked too: the same id is served by
+   * one Agent, so skipping it here would hand the chat every host tool the
+   * settings page left unchecked.
    */
   private applyToolRestriction(entry: SessionEntry, scopeCtx: Context | undefined): void {
-    if (entry.adopted === true || entry.restricted === true || scopeCtx === undefined) return
+    if (entry.restricted === true || scopeCtx === undefined) return
     const tools = scopeCtx.tools
     if (tools === undefined || typeof tools.restrict !== "function") return
     try {
@@ -979,8 +983,9 @@ export class OneBotClient {
       tools.restrict({ allow })
       entry.restricted = true
     } catch (error) {
-      // A host that refuses the mask must still answer the message.
-      this.ctx.logger.warn(
+      // A host that refuses the mask must still answer the message, but the
+      // refusal has to be visible: it leaves every host tool exposed.
+      this.warnVisible(
         `onebot: tool restriction unavailable: ${error instanceof Error ? error.message : String(error)}`
       )
     }
