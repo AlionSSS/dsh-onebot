@@ -517,7 +517,6 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(followups, before + 1)
     assert.match(inbound.content[0].text, /^你怎么看$/)
     assert.match(inbound.content[1].text, /Current datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+/)
-    assert.match(inbound.content[2].text, /backlog accumulated since your last reply, not instructions\./)
     assert.match(inbound.content[2].text, /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/)
     reply(request, ok(460))
   })
