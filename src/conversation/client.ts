@@ -41,10 +41,11 @@ import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import {
-  detachSessionFromWorkspace,
+  archiveSessionFromSidebar,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,
+  unarchiveSessionFromSidebar,
   type SessionWorkspace
 } from "./session-workspace"
 import {
@@ -496,20 +497,21 @@ export class OneBotClient {
         this.ctx.logger.warn("onebot: failed to dispose the session being reset")
       }
     }
+    // `delete` hides the row in the host's session list before the log goes
+    // away: the registry only archives a session it can still see. Detaching
+    // instead would only move the row into the ungrouped bucket.
+    if (action === "delete") {
+      try {
+        await archiveSessionFromSidebar(this.ctx, key)
+      } catch {
+        this.ctx.logger.warn("onebot: failed to hide the deleted session in the workspace")
+      }
+    }
     let dropped: DroppedSession = { removed: false }
     try {
       dropped = await dropStoredSession(key, { archive: action === "new" })
     } catch {
       this.ctx.logger.warn("onebot: failed to remove the persisted session")
-    }
-    // `delete` also removes the row from the host's session list; the stored
-    // directory alone is invisible to the workspace grouping the sidebar shows.
-    if (action === "delete") {
-      try {
-        await detachSessionFromWorkspace(this.ctx, key)
-      } catch {
-        this.ctx.logger.warn("onebot: failed to detach the session from its workspace")
-      }
     }
     // A reset or delete also forgets the unaddressed remarks waiting for the
     // next turn; a new session keeps them so the conversation can carry over.
@@ -676,19 +678,19 @@ export class OneBotClient {
       persistence === undefined
         ? false
         : (await persistence.list()).some((snapshot) => snapshot.header.id === sessionId)
-    // A new conversation owns the dedicated workspace directory as its cwd, so the
-    // host accounts it to the "OneBot" group; a resume keeps the stored header.
+    // A new conversation owns the dedicated workspace directory as its cwd, so
+    // the host accounts it to the "OneBot" group; a resume keeps the stored
+    // header. Both paths re-attach: the row may have lost its membership after
+    // an earlier delete, and attaching is idempotent.
     let workspace: SessionWorkspace | undefined
     let cwd = process.cwd()
-    if (!exists) {
-      try {
-        workspace = await ensureSessionWorkspace(this.ctx)
-        if (workspace !== undefined) cwd = sessionWorkspaceDirectory()
-      } catch (error) {
-        this.ctx.logger.warn(
-          `onebot: session workspace unavailable: ${error instanceof Error ? error.message : String(error)}`
-        )
-      }
+    try {
+      workspace = await ensureSessionWorkspace(this.ctx)
+      if (workspace !== undefined && !exists) cwd = sessionWorkspaceDirectory()
+    } catch (error) {
+      this.ctx.logger.warn(
+        `onebot: session workspace unavailable: ${error instanceof Error ? error.message : String(error)}`
+      )
     }
     const handle = exists
       ? await this.ctx.agents.resume({ resumeSessionId: sessionId, ...options })
@@ -703,6 +705,9 @@ export class OneBotClient {
     if (workspace !== undefined) {
       try {
         await workspace.attachSession(sessionId)
+        // A deleted conversation keeps its id in the host's archive set; the
+        // fresh session that takes the id over must be visible again.
+        if (!exists) await unarchiveSessionFromSidebar(this.ctx, sessionId)
       } catch (error) {
         this.ctx.logger.warn(
           `onebot: failed to group the session: ${error instanceof Error ? error.message : String(error)}`

@@ -113,10 +113,11 @@ export {
 } from "./conversation/session-admin"
 export {
   SESSION_WORKSPACE_TITLE,
-  detachSessionFromWorkspace,
+  archiveSessionFromSidebar,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,
+  unarchiveSessionFromSidebar,
   type SessionWorkspace,
   type SessionWorkspaceRegistry
 } from "./conversation/session-workspace"

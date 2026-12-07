@@ -16,13 +16,16 @@ export const SESSION_WORKSPACE_TITLE = "OneBot"
 /** One Workspace entity, as far as the adapter needs it. */
 export interface SessionWorkspace {
   attachSession(sessionId: string): Promise<void>
-  detachSession(sessionId: string): Promise<void>
 }
 
 /** The host's `workspaceRegistry` service; absent on hosts without a workspace UI. */
 export interface SessionWorkspaceRegistry {
   /** Create or reuse the workspace owning an existing directory. */
   create(path: string, title?: string): Promise<SessionWorkspace>
+  /** Hide one live or stored session from every workspace grouping surface. */
+  archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /** Drop an id from the archive set; an id that is not archived is a no-op. */
+  unarchiveSession(sessionId: string): Promise<void>
 }
 
 declare module "@deepseek-ai/cordis" {
@@ -60,15 +63,26 @@ export async function ensureSessionWorkspace(ctx: Context): Promise<SessionWorks
 }
 
 /**
- * Forget a conversation that was deleted from the settings page, so the host's
- * session list stops accounting it to the OneBot group. The workspace itself
- * stays: the remaining conversations still belong to it. A host without a
- * workspace UI has nothing to detach and resolves without doing anything.
+ * Hide a conversation deleted from the settings page in the host's session
+ * list. Removing the stored directory is not enough: the workspace row is
+ * drawn from the session list, and detaching only moves it to "ungrouped".
+ * The registry's archive set is the switch that hides it, matching the host's
+ * own archive action. Best effort when the host has no workspace UI.
  */
-export async function detachSessionFromWorkspace(
+export async function archiveSessionFromSidebar(ctx: Context, sessionId: string): Promise<void> {
+  const registry = ctx.get("workspaceRegistry")
+  await registry?.archiveSession(sessionId, { stopActivity: true })
+}
+
+/**
+ * Restore the id of a conversation that comes back after deletion, so a new
+ * session reusing the same deterministic id is visible under its workspace
+ * again instead of staying archived.
+ */
+export async function unarchiveSessionFromSidebar(
   ctx: Context,
   sessionId: string
 ): Promise<void> {
-  const workspace = await ensureSessionWorkspace(ctx)
-  await workspace?.detachSession(sessionId)
+  const registry = ctx.get("workspaceRegistry")
+  await registry?.unarchiveSession(sessionId)
 }

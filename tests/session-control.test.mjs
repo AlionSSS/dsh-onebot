@@ -1,12 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { test } from "node:test"
 import {
-  detachSessionFromWorkspace,
+  archiveSessionFromSidebar,
   escapeSessionDirectory,
-  sessionControlOf
+  sessionControlOf,
+  unarchiveSessionFromSidebar
 } from "../lib/index.js"
 
 void test("sessionControlOf accepts only the two maintenance verbs", () => {
@@ -28,34 +26,24 @@ void test("escapeSessionDirectory mirrors the stored layout", () => {
   assert.equal(escapeSessionDirectory("plain-id_1.2"), "plain-id_1.2")
 })
 
-void test("a deleted session is detached from the OneBot workspace", async () => {
-  const home = await mkdtemp(join(tmpdir(), "onebot-workspace-"))
-  const previous = process.env.DSH_HOME
-  process.env.DSH_HOME = home
+void test("a deleted session is archived instead of detached", async () => {
   const calls = []
   const registry = {
-    async create(path, title) {
-      calls.push({ path, title })
-      return {
-        async attachSession() {},
-        async detachSession(sessionId) {
-          calls.push({ detached: sessionId })
-        }
-      }
+    async create() {
+      throw new Error("archive must not resolve the workspace")
+    },
+    async archiveSession(sessionId, options) {
+      calls.push({ archived: sessionId, options })
+    },
+    async unarchiveSession(sessionId) {
+      calls.push({ unarchived: sessionId })
     }
   }
-  try {
-    await detachSessionFromWorkspace(
-      { get: (name) => (name === "workspaceRegistry" ? registry : undefined) },
-      "onebot:42:onebot-v11:group:8:-:-"
-    )
-  } finally {
-    if (previous === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previous
-    await rm(home, { recursive: true, force: true })
-  }
+  const ctx = { get: (name) => (name === "workspaceRegistry" ? registry : undefined) }
+  await archiveSessionFromSidebar(ctx, "onebot:42:onebot-v11:group:8:-:-")
+  await unarchiveSessionFromSidebar(ctx, "onebot:42:onebot-v11:group:8:-:-")
   assert.deepEqual(calls, [
-    { path: join(home, "onebot"), title: "OneBot" },
-    { detached: "onebot:42:onebot-v11:group:8:-:-" }
+    { archived: "onebot:42:onebot-v11:group:8:-:-", options: { stopActivity: true } },
+    { unarchived: "onebot:42:onebot-v11:group:8:-:-" }
   ])
 })
