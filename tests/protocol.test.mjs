@@ -218,4 +218,18 @@ await test("segmented replies split the final text at punctuation", () => {
   // A pattern with no matches (or one that cannot compile) degrades to one message.
   assert.equal(segmentedReplyParts("啊。哦！", { ...config, segmentedReplyPattern: "没有这个词" }), undefined)
   assert.equal(segmentedReplyParts("啊。哦！", { ...config, segmentedReplyPattern: "(" }), undefined)
+  // Text between matches is kept: a line without sentence punctuation, and a
+  // bracket tail after the last punctuation, must not disappear.
+  assert.deepEqual(
+    segmentedReplyParts(
+      "哦？临时变卦，大白菜被无情抛弃了\n\n（白菜：我周一中午就被辜负了……）\n\n那主人趁热吃",
+      config
+    ),
+    [
+      "哦？",
+      "临时变卦，大白菜被无情抛弃了",
+      "（白菜：我周一中午就被辜负了……）",
+      "那主人趁热吃"
+    ]
+  )
 })

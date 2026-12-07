@@ -1,7 +1,7 @@
 {
   "name": "dsh-onebot",
   "description": "OneBot v11 HTTP and WebSocket adapter for DeepSeek Harness",
-  "version": "1.17.41",
+  "version": "1.17.42",
   "engines": {
     "dsh": "^0.2.1-rc.2",
     "node": "^22.19.0 || >=24.0.0"

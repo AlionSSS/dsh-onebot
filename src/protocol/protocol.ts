@@ -372,6 +372,12 @@ export function replySegments(
  * cap, the pattern cannot be compiled, or fewer than two parts come out; the
  * caller then sends the reply unchanged. Matches keep their punctuation, so the
  * default pattern reproduces the sentence boundaries the model wrote.
+ *
+ * Every non-blank line is kept: text a pattern does not match (for example a
+ * line without sentence punctuation) becomes its own part instead of being
+ * silently dropped, and a punctuation-only tail stays with the sentence it
+ * follows. Lines are split first because the default pattern's `.` and `$`
+ * stop at line boundaries.
  */
 export function segmentedReplyParts(
   text: string,
@@ -389,9 +395,38 @@ export function segmentedReplyParts(
   } catch {
     return undefined
   }
-  const parts = (text.match(pattern) ?? [])
-    .map((part) => part.trim())
-    .filter((part) => part !== '')
+  const parts: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const body = line.trim()
+    if (body === '') continue
+    const matches = [...body.matchAll(pattern)]
+    if (matches.length === 0) {
+      parts.push(body)
+      continue
+    }
+    const lineParts: string[] = []
+    let cursor = 0
+    for (const match of matches) {
+      const index = match.index ?? cursor
+      const gap = body.slice(cursor, index).trim()
+      if (gap !== '') lineParts.push(gap)
+      const part = match[0].trim()
+      if (part !== '') lineParts.push(part)
+      cursor = index + match[0].length
+    }
+    const tail = body.slice(cursor).trim()
+    if (tail !== '') lineParts.push(tail)
+    // A closing bracket or emoji left after the last punctuation belongs to
+    // the sentence it follows, not to a message of its own.
+    if (lineParts.length > 1) {
+      const last = lineParts[lineParts.length - 1]
+      const previous = lineParts[lineParts.length - 2]
+      if (last !== undefined && previous !== undefined && !/[\p{L}\p{N}]/u.test(last)) {
+        lineParts.splice(lineParts.length - 2, 2, previous + last)
+      }
+    }
+    parts.push(...lineParts)
+  }
   return parts.length > 1 ? parts : undefined
 }
 
