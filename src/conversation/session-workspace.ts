@@ -16,6 +16,7 @@ export const SESSION_WORKSPACE_TITLE = "OneBot"
 /** One Workspace entity, as far as the adapter needs it. */
 export interface SessionWorkspace {
   attachSession(sessionId: string): Promise<void>
+  detachSession(sessionId: string): Promise<void>
 }
 
 /** The host's `workspaceRegistry` service; absent on hosts without a workspace UI. */
@@ -56,4 +57,18 @@ export async function ensureSessionWorkspace(ctx: Context): Promise<SessionWorks
   const directory = sessionWorkspaceDirectory()
   await mkdir(directory, { recursive: true })
   return registry.create(directory, SESSION_WORKSPACE_TITLE)
+}
+
+/**
+ * Forget a conversation that was deleted from the settings page, so the host's
+ * session list stops accounting it to the OneBot group. The workspace itself
+ * stays: the remaining conversations still belong to it. A host without a
+ * workspace UI has nothing to detach and resolves without doing anything.
+ */
+export async function detachSessionFromWorkspace(
+  ctx: Context,
+  sessionId: string
+): Promise<void> {
+  const workspace = await ensureSessionWorkspace(ctx)
+  await workspace?.detachSession(sessionId)
 }

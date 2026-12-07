@@ -41,6 +41,7 @@ import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import {
+  detachSessionFromWorkspace,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,
@@ -500,6 +501,15 @@ export class OneBotClient {
       dropped = await dropStoredSession(key, { archive: action === "new" })
     } catch {
       this.ctx.logger.warn("onebot: failed to remove the persisted session")
+    }
+    // `delete` also removes the row from the host's session list; the stored
+    // directory alone is invisible to the workspace grouping the sidebar shows.
+    if (action === "delete") {
+      try {
+        await detachSessionFromWorkspace(this.ctx, key)
+      } catch {
+        this.ctx.logger.warn("onebot: failed to detach the session from its workspace")
+      }
     }
     // A reset or delete also forgets the unaddressed remarks waiting for the
     // next turn; a new session keeps them so the conversation can carry over.
