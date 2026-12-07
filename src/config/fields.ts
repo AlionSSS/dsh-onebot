@@ -162,6 +162,13 @@ export const FIELD_SPECS = [
 
   // Bot
   {
+    key: "keepDshPrompt",
+    type: "boolean",
+    kind: "boolean",
+    group: "bot",
+    default: false
+  },
+  {
     key: "persona",
     type: "string",
     kind: "paragraph",

@@ -247,6 +247,15 @@ await test("the persona paragraph keeps its text verbatim", () => {
   assert.equal(changed(row, text, text), false)
 })
 
+await test("the keep-DSH switch defaults off and precedes the persona row", () => {
+  const row = fieldOf("keepDshPrompt")
+  assert.equal(row.kind, "boolean")
+  assert.equal(Config.dict.keepDshPrompt.meta.default, false)
+  const keys = groups.find((group) => group.id === "bot").fields.map((field) => field.key)
+  assert.ok(keys.indexOf("keepDshPrompt") >= 0, "the switch is on the bot page")
+  assert.ok(keys.indexOf("keepDshPrompt") < keys.indexOf("persona"), "the switch precedes the persona")
+})
+
 await test("enum fields accept only their own ids", () => {
   assert.equal(parseValue(fieldOf("transport"), "reverse-ws"), "reverse-ws")
   assert.equal(parseValue(fieldOf("transport"), "websocket"), undefined)

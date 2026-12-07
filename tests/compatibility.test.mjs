@@ -28,6 +28,7 @@ await test("DSH settings update reconnects transport and an existing session res
   await Promise.all([once(upstream, "listening"), once(replacement, "listening")])
   const calls = []
   const promptSections = []
+  const agentScopes = []
   let inbound
   let followups = 0
   let replyText = "received"
@@ -41,6 +42,7 @@ await test("DSH settings update reconnects transport and an existing session res
   const mount = (options, id) => {
     calls.push(id)
     const agentCtx = new Context()
+    agentScopes.push(agentCtx)
     agentCtx.provide("systemPrompt", {
       context() {},
       section(section) {
@@ -133,7 +135,7 @@ await test("DSH settings update reconnects transport and an existing session res
   await ctx.loader.create({
     id: "custom-onebot",
     name: "./lib/index.js",
-    config: { url: `ws://127.0.0.1:${upstream.address().port}`, persona: "测试人格" }
+    config: { url: `ws://127.0.0.1:${upstream.address().port}`, persona: "测试人格", keepDshPrompt: false }
   })
   await ctx.loader.await()
   entry = [...ctx.loader.entries()].find((row) => row.options.id === "custom-onebot")
@@ -291,6 +293,28 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(briefing.order, 10202)
   assert.equal(briefing.interpolate, false)
   assert.match(briefing.text(), /private chat/)
+  const assembly = {
+    sections: [
+      { name: "harness:identity", text: "You are an AI agent powered by DeepSeek Harness." },
+      { name: "tool:read", text: "Use the read tool." },
+      { name: "onebot:persona", text: "测试人格" },
+      { name: "onebot:message-source", text: "briefing" }
+    ],
+    contexts: [],
+    variables: {}
+  }
+  const filtered = await agentScopes[0].waterfall(
+    agentScopes[0],
+    "system-prompt/assemble",
+    assembly,
+    {},
+    () => Promise.resolve(assembly)
+  )
+  assert.deepEqual(
+    filtered.sections.map((section) => section.name),
+    ["onebot:persona", "onebot:message-source"],
+    "the default prompt keeps only OneBot's own sections"
+  )
   assert.equal(inbound.source.kind, "onebot")
   assert.deepEqual(inbound.content[0], { type: "text", text: "hello" })
   assert.equal(inbound.content.length, 2)
