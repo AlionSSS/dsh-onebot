@@ -467,5 +467,30 @@ export const styles = {
     fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
     fontSize: 12,
     overflowWrap: 'anywhere'
+  } as const,
+  /** Tool picker: a searchable, scrollable checkbox list under its row. */
+  toolsFilter: {
+    margin: '4px 0 8px'
+  } as const,
+  toolsGroupTitle: {
+    margin: '12px 0 4px',
+    fontSize: 13,
+    fontWeight: 600,
+    color: 'var(--dsw-alias-label-primary)'
+  } as const,
+  toolList: {
+    display: 'flex',
+    flexDirection: 'column',
+    maxHeight: 360,
+    overflowY: 'auto',
+    borderTop: border
+  } as const,
+  toolRow: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: '8px 0',
+    borderBottom: border,
+    cursor: 'pointer'
   } as const
 }

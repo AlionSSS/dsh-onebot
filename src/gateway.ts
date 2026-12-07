@@ -12,12 +12,36 @@ import type { OneBotStatus } from "./protocol/types"
 /** Read-only and administrator endpoints of the settings page. */
 export const ONEBOT_STATUS_PATH = "/onebot/api"
 
+/** One tool the settings page can list by name. */
+export interface OneBotToolInfo {
+  readonly name: string
+  readonly description: string
+}
+
+/** A locale entry a plugin registered, resolved by the browser half. */
+export interface OneBotLocaleLabel {
+  readonly namespace: string
+  readonly key: string
+}
+
+/** Host globals the allowlist can mask, plus adapter-builtin tools it cannot. */
+export interface OneBotToolCatalog {
+  readonly tools: readonly OneBotToolInfo[]
+  readonly builtin: readonly OneBotToolInfo[]
+  /** Display name of the plugin that provides the builtin tools, when known. */
+  readonly builtinPlugin?: string
+  /** Sidebar label of that plugin, so both surfaces show the same localized name. */
+  readonly builtinPluginLabel?: OneBotLocaleLabel
+}
+
 /** Facts and administrator actions the browser half asks for. */
 export interface OneBotGatewayReaders {
   /** Live connection snapshot; called per request, never cached here. */
   readonly status: () => OneBotStatus
   /** Model routes the bot can be pinned to. */
   readonly models: () => Promise<ModelCatalog>
+  /** Tool catalog the allowlist picker renders. */
+  readonly tools: () => Promise<OneBotToolCatalog>
   /** Stored OneBot conversations, newest first. */
   readonly sessions: () => Promise<OneBotSessionList>
   /** One page of a stored conversation. */
@@ -60,7 +84,7 @@ export function registerOneBotStatusGateway(ctx: Context, readers: OneBotGateway
 }
 
 const maxBodyBytes = 32 * 1024
-const readMethods = new Set(["status", "models"])
+const readMethods = new Set(["status", "models", "tools"])
 const writeMethods = new Set(["sessions", "history", "session-action"])
 
 async function handleRequest(
@@ -96,7 +120,17 @@ async function handleRequest(
     // Drain the (empty) body so the socket can be reused by the next poll.
     request.resume()
     try {
-      writeJson(response, 200, success(method === "status" ? readers.status() : await readers.models()))
+      writeJson(
+        response,
+        200,
+        success(
+          method === "status"
+            ? readers.status()
+            : method === "models"
+              ? await readers.models()
+              : await readers.tools()
+        )
+      )
     } catch (error) {
       writeJson(
         response,

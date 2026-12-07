@@ -56,8 +56,24 @@ export interface OneBotReplyDraft {
   quote: boolean
 }
 
+/** A locale entry a host plugin registered; the browser resolves it in place. */
+export interface OneBotLocaleLabel {
+  readonly namespace: string
+  readonly key: string
+}
+
 /** Trusted host hooks; not part of the OneBot wire protocol. */
 export interface OneBotInteraction {
+  /**
+   * The providing plugin's own display name. The adapter shows it as the
+   * memory-tool group title instead of knowing any plugin names itself.
+   */
+  readonly name?: string
+  /**
+   * The same label the plugin's sidebar entry renders, as a locale reference.
+   * Resolving it in the browser keeps the two names identical and localized.
+   */
+  readonly label?: OneBotLocaleLabel
   /** Classify without side effects. The adapter calls the returned function only after authorization and deduplication. */
   command?(
     event: Readonly<Record<string, unknown>>

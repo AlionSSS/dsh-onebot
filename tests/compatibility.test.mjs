@@ -617,6 +617,13 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.ok(offeredDuringTurn.includes("recall_memory"))
     reply(on, ok(463))
 
+    // The adapter owns registration, so a disabled memory tool is simply skipped.
+    await ctx.settings.update("custom-onebot", { disabledBuiltinTools: ["recall_memory"] })
+    const blocked = await nextReply(703)
+    assert.equal(offeredDuringTurn.includes("recall_memory"), false)
+    reply(blocked, ok(465))
+    await ctx.settings.update("custom-onebot", { disabledBuiltinTools: [] })
+
     await fiber.dispose()
     const after = await nextReply(702)
     assert.equal(

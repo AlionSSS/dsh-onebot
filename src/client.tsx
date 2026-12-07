@@ -38,6 +38,16 @@ function OneBotPanelIcon({ size }: { size: number }) {
       // The form is the Host's own `dsh-onebot` entry: schema validation, revision
       // fencing and read-only detection all stay on the Host side.
       const settings = createSettingsController(ctx.configForms, ENDPOINT)
+      // Cross-plugin labels ride the shared locale service: resolve the entry
+      // another plugin registered instead of importing or hardcoding its text.
+      const translate = (namespace: string, key: string): string | undefined => {
+        try {
+          const text = ctx.locale.bind(namespace)(key)
+          return typeof text === 'string' && text !== '' && text !== key ? text : undefined
+        } catch {
+          return undefined
+        }
+      }
       // The configuration page is a global panel: the sidebar row selects it
       // and the main column renders it, so it no longer hides inside Settings.
       ctx.effect(
@@ -48,7 +58,7 @@ function OneBotPanelIcon({ size }: { size: number }) {
                 name: 'main',
                 key: PANEL_ID,
                 locale: NS,
-                inject: () => ({ settings })
+                inject: () => ({ settings, translate })
               },
               OneBotPanelPage
             )

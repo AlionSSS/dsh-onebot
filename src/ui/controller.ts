@@ -7,6 +7,7 @@ import type {
   OneBotSessionHistory,
   OneBotSessionList
 } from '../conversation/session-admin'
+import type { OneBotToolCatalog } from '../gateway'
 import type { OneBotStatus } from '../protocol/types'
 
 /** What the page renders from one configuration snapshot. */
@@ -35,6 +36,11 @@ export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly message: string }
 
+/** Outcome of one tool-catalog read. */
+export type ToolCatalogResult =
+  | { readonly ok: true; readonly value: OneBotToolCatalog }
+  | { readonly ok: false; readonly message: string }
+
 /** What the slot entry's injection face hands the page. */
 export interface SettingsController {
   readonly getSnapshot: () => SettingsView
@@ -47,6 +53,8 @@ export interface SettingsController {
   readonly status: () => Promise<StatusResult>
   /** Model routes the bot can be pinned to, read from the host registry. */
   readonly models: () => Promise<ModelCatalogResult>
+  /** Global tools the allowlist picker can offer, read from the host registry. */
+  readonly tools: () => Promise<ToolCatalogResult>
   /** Stored OneBot conversations, newest first. */
   readonly sessions: () => Promise<Outcome<OneBotSessionList>>
   /** One page of one conversation, ending before `before` when given. */
@@ -106,6 +114,7 @@ export function createSettingsController(configForms: any, endpoint: string): Se
   })
   const status = poster<StatusView>(endpoint, 'status')
   const models = poster<ModelCatalog>(endpoint, 'models')
+  const tools = poster<OneBotToolCatalog>(endpoint, 'tools')
   const sessions = poster<OneBotSessionList>(endpoint, 'sessions')
   const history = poster<OneBotSessionHistory>(endpoint, 'history')
   const action = poster<OneBotSessionActionResult>(endpoint, 'session-action')
@@ -120,6 +129,7 @@ export function createSettingsController(configForms: any, endpoint: string): Se
     save: (ops, revision) => form.mutate(ops, revision),
     status: () => status(),
     models: () => models(),
+    tools: () => tools(),
     sessions: () => sessions(),
     history: (id, before) => history(before === undefined ? { id } : { id, before }),
     sessionAction: (id, actionKind) => action({ id, action: actionKind })

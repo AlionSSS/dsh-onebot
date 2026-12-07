@@ -2,6 +2,7 @@ import { React, ui } from './runtime'
 import { CommandsPanel } from './commands'
 import { FieldRow } from './fields'
 import { SessionAdmin } from './sessions'
+import { ToolsPanel } from './tools'
 import { StatusStrip, type StatusState } from './status'
 import {
   appliesToMode,
@@ -18,7 +19,7 @@ import {
 } from '../config/field-schema'
 import { styles } from './styles'
 import type { GroupSpec } from '../config/fields'
-import type { ModelCatalogResult, SettingsController } from './controller'
+import type { ModelCatalogResult, SettingsController, ToolCatalogResult } from './controller'
 
 /** How often the strip re-reads the host while the page is visible. */
 const POLL_MS = 3000
@@ -126,7 +127,11 @@ function TabBar(props: {
 }
 
 /** The main-column OneBot page: the settings body inside the panel's own scroll area. */
-export function OneBotPanelPage(props: { t: any; settings: SettingsController }) {
+export function OneBotPanelPage(props: {
+  t: any
+  settings: SettingsController
+  translate?: (namespace: string, key: string) => string | undefined
+}) {
   return (
     <section style={styles.panel}>
       <div style={styles.panelScroll}>
@@ -139,7 +144,11 @@ export function OneBotPanelPage(props: { t: any; settings: SettingsController })
 }
 
 /** The OneBot settings section: live status on top, five editable groups below. */
-export function OneBotSettingsPage(props: { t: any; settings: SettingsController }) {
+export function OneBotSettingsPage(props: {
+  t: any
+  settings: SettingsController
+  translate?: (namespace: string, key: string) => string | undefined
+}) {
   const { t, settings } = props
   const view = React.useSyncExternalStore(
     settings.subscribe,
@@ -155,12 +164,23 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
   const [notice, setNotice] = React.useState(undefined as Notice)
   const [status, setStatus] = React.useState({ phase: 'loading' } as StatusState)
   const [catalog, setCatalog] = React.useState(undefined as ModelCatalogResult | undefined)
+  const [tools, setTools] = React.useState(undefined as ToolCatalogResult | undefined)
   // The model picker's contents come from the host registry, so they are read
   // once per mount; leaving and returning to the section picks up new providers.
   React.useEffect(() => {
     let disposed = false
     void settings.models().then((result) => {
       if (!disposed) setCatalog(result)
+    })
+    return () => {
+      disposed = true
+    }
+  }, [settings])
+  // The allowlist picker lists the host registry, so it is read once per mount.
+  React.useEffect(() => {
+    let disposed = false
+    void settings.tools().then((result) => {
+      if (!disposed) setTools(result)
     })
     return () => {
       disposed = true
@@ -216,6 +236,18 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     catalog !== undefined && !catalog.ok
       ? t('modelCatalogFailed', { message: catalog.message })
       : undefined
+  const toolsFailure = tools !== undefined && !tools.ok ? tools.message : undefined
+  // The memory plugin names its own tools group; reuse the locale entry its
+  // sidebar entry renders so both surfaces show the same translated name.
+  const builtinPluginTitle = (() => {
+    if (tools?.ok !== true) return undefined
+    const label = tools.value.builtinPluginLabel
+    if (label !== undefined) {
+      const text = props.translate?.(label.namespace, label.key)
+      if (text !== undefined) return text
+    }
+    return tools.value.builtinPlugin
+  })()
   // The transport-mode menu decides which connection fields are worth showing:
   // forward mode never reads the listen triple, server modes never read the peer URL.
   const mode = ((Object.hasOwn(draft, 'transport') ? draft.transport : values.transport) ??
@@ -279,6 +311,32 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
     if (on) next.add(role)
     else next.delete(role)
     edit(key, [...next].join(','))
+  }
+  /** Global tools currently kept by the allowlist; empty means every tool. */
+  const toolsOf = (): string[] => {
+    const spec = fieldOf('allowedTools')
+    if (spec === undefined) return []
+    const parsed = parseValue(spec, display(spec))
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  }
+  const toggleTool = (name: string, on: boolean) => {
+    const next = new Set(toolsOf())
+    if (on) next.add(name)
+    else next.delete(name)
+    edit('allowedTools', [...next].sort().join(','))
+  }
+  /** Memory tools the adapter must leave unregistered; empty keeps them all. */
+  const blockedBuiltinOf = (): string[] => {
+    const spec = fieldOf('disabledBuiltinTools')
+    if (spec === undefined) return []
+    const parsed = parseValue(spec, display(spec))
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  }
+  const toggleBuiltin = (name: string, on: boolean) => {
+    const next = new Set(blockedBuiltinOf())
+    if (on) next.delete(name)
+    else next.add(name)
+    edit('disabledBuiltinTools', [...next].sort().join(','))
   }
 
   const commit = async () => {
@@ -435,7 +493,7 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
             <p style={styles.tabHint}>{t('advancedHint')}</p>
           ) : null}
           {activeGroup.fields
-            .filter((spec) => spec.kind !== 'roles')
+            .filter((spec) => spec.kind !== 'roles' && spec.kind !== 'tools')
             .map((spec, index) => (
               <div key={spec.key} id={`onebot-field-${spec.key}`}>
                 <FieldRow
@@ -454,6 +512,20 @@ export function OneBotSettingsPage(props: { t: any; settings: SettingsController
                 />
               </div>
             ))}
+          {activeGroup.fields.some((spec) => spec.kind === 'tools') ? (
+            <ToolsPanel
+              t={t}
+              disabled={!editable}
+              selected={toolsOf()}
+              catalog={tools?.ok === true ? tools.value.tools : undefined}
+              builtin={tools?.ok === true ? tools.value.builtin : undefined}
+              builtinPlugin={builtinPluginTitle}
+              disabledBuiltin={blockedBuiltinOf()}
+              failure={toolsFailure}
+              onToggle={toggleTool}
+              onToggleBuiltin={toggleBuiltin}
+            />
+          ) : null}
           {activeGroup.id === COMMANDS_GROUP ? (
             <CommandsPanel
               t={t}

@@ -29,9 +29,10 @@ export type FieldKind =
   | "model"
   | "paragraph"
   | "roles"
+  | "tools"
 
 /** The collapsible sections of the settings page, in reading order. */
-export const GROUP_IDS = ["connection", "bot", "reply", "replyControl", "advanced", "commands"] as const
+export const GROUP_IDS = ["connection", "bot", "tools", "reply", "replyControl", "advanced", "commands"] as const
 export type GroupId = (typeof GROUP_IDS)[number]
 
 /**
@@ -209,6 +210,22 @@ export const FIELD_SPECS = [
     type: "strings",
     kind: "lines",
     group: "bot",
+    default: []
+  },
+
+  // Tools
+  {
+    key: "allowedTools",
+    type: "strings",
+    kind: "tools",
+    group: "tools",
+    default: []
+  },
+  {
+    key: "disabledBuiltinTools",
+    type: "strings",
+    kind: "tools",
+    group: "tools",
     default: []
   },
 

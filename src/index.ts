@@ -135,6 +135,7 @@ export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   registerOneBotStatusGateway(ctx, {
     status: () => client.status(),
     models: createModelCatalogReader(ctx),
+    tools: async () => client.toolCatalog(),
     sessions: () => client.listSessions(),
     history: (id, before, limit) => client.sessionHistory(id, before, limit),
     action: (id, action) => client.sessionAction(id, action)

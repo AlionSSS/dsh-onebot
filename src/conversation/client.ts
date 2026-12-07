@@ -11,6 +11,7 @@ import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm"
 import { SessionId, type SessionHeader } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
 import type {} from "@deepseek-ai/dsh-system-prompt"
+import { scopeOf, scopeParentOf } from "@deepseek-ai/dsh-scope"
 import {
   replyTriggered,
   isId,
@@ -57,8 +58,11 @@ import {
   type StoredSessionEvent
 } from "./session-admin"
 import { createOneBotTransport, type OneBotTransport } from "../protocol/transport"
+import type { OneBotLocaleLabel, OneBotToolCatalog, OneBotToolInfo } from "../gateway"
+import { readCachedToolCatalog, writeCachedToolCatalog } from "./tool-catalog"
 import type { OneBotConfig } from "../config/fields"
 import type {
+  OneBotInteraction,
   OneBotObserver,
   OneBotReplyDraft,
   OneBotSegment,
@@ -86,6 +90,10 @@ interface SessionEntry {
   handle: AgentHandle
   /** Agent scope, kept so each turn can register its own memory tools. */
   scope?: Context
+  /** Borrowed from another DSH surface: never disposed here, and may vanish anytime. */
+  adopted?: boolean
+  /** The allowlist mask was applied to this agent scope. */
+  restricted?: boolean
 }
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -188,6 +196,15 @@ export class OneBotClient {
   start(): void {
     this.stopped = false
     this.transport.start()
+    // Seed the settings picker before the next conversation builds an agent.
+    if (this.hostToolsCache === undefined)
+      void readCachedToolCatalog().then((catalog) => {
+        if (catalog === undefined) return
+        if (this.hostToolsCache === undefined) this.hostToolsCache = catalog.tools
+        if (this.builtinTools.length === 0) this.builtinTools = catalog.builtin
+        this.builtinPlugin = this.builtinPlugin ?? catalog.builtinPlugin
+        this.builtinPluginLabel = this.builtinPluginLabel ?? catalog.builtinPluginLabel
+      })
   }
 
   restart(): void {
@@ -537,7 +554,13 @@ export class OneBotClient {
 
   private session(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
     const existing = this.sessions.get(key)
-    if (existing !== undefined) return Promise.resolve(existing)
+    if (existing !== undefined) {
+      // A borrowed Agent belongs to the DSH surface that opened the conversation;
+      // once that surface closes it, the id is free again and must be re-resolved.
+      const alive = this.ctx.agents.get?.(SessionId(key)) === existing.handle.agent
+      if (existing.adopted !== true || alive) return Promise.resolve(existing)
+      this.sessions.delete(key)
+    }
     const pending = this.sessionPromises.get(key)
     if (pending !== undefined) return pending
     const creation = this.createSession(key, event).finally(() => this.sessionPromises.delete(key))
@@ -574,6 +597,21 @@ export class OneBotClient {
     if (this.stopped) throw new Error("onebot: client is stopped")
     const selection = this.modelSelection()
     const sessionId = SessionId(key)
+    // A DSH surface (the web UI) may already drive this conversation. That live
+    // Agent owns the session id, so create/resume would fail and the message would
+    // be dropped; borrow the same Agent instead of opening a second session. The
+    // handle is not ours, so disposing it is a no-op.
+    const live = this.ctx.agents.get?.(sessionId)
+    if (live !== undefined) {
+      const entry: SessionEntry = {
+        handle: { agent: live, dispose: async () => {} },
+        adopted: true,
+        scope: live.ctx
+      }
+      this.sessions.set(key, entry)
+      this.titleSession(key, entry)
+      return entry
+    }
     let setupScope: Context | undefined
     const setup: AgentSetup = (agentCtx, agent) => {
       setupScope = agentCtx
@@ -593,6 +631,9 @@ export class OneBotClient {
         text: () => this.source().persona.trim(),
         interpolate: false
       })
+      // The tool mask is applied on the first turn, where the agent scope and
+      // the parent catalog are both resolvable; see applyToolRestriction.
+      this.captureToolCatalog(agentCtx)
       // Channel facts and chat etiquette are operating rules rather than
       // conversation, so they belong to the system prompt; `context()` would
       // land them in the user-role runtime snapshot. Ordering right after the
@@ -678,6 +719,121 @@ export class OneBotClient {
     return text.filter((part) => part !== "").join("\n\n")
   }
 
+  /** Host globals the preset layer gives an agent, for the allowlist picker. */
+  private hostToolsCache: readonly OneBotToolInfo[] | undefined
+  /** Memory tools the host interaction plugin contributes; always available. */
+  private builtinTools: readonly OneBotToolInfo[] = []
+  /** Display name of that plugin, shown as the group title instead of a label here. */
+  private builtinPlugin: string | undefined
+  /** The sidebar locale entry of that plugin, resolved in the browser. */
+  private builtinPluginLabel: OneBotLocaleLabel | undefined
+
+  /** The catalog the settings page offers, empty until an agent has been built. */
+  toolCatalog(): OneBotToolCatalog {
+    // The interaction service may not exist yet when the plugin starts, but it
+    // does by the time the page asks; resolving here keeps the group title live
+    // even when only a previous session's tool cache is available.
+    if (this.builtinTools.length > 0 && (this.builtinPlugin === undefined || this.builtinPluginLabel === undefined)) {
+      const interaction = this.interactionService()
+      this.builtinPlugin = this.builtinPlugin ?? interaction?.name ?? this.fiberPluginName()
+      this.builtinPluginLabel = this.builtinPluginLabel ?? interaction?.label
+      if (this.builtinPlugin !== undefined || this.builtinPluginLabel !== undefined) this.cacheCatalog()
+    }
+    return {
+      tools: this.hostToolsCache ?? [],
+      builtin: this.builtinTools,
+      ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
+      ...(this.builtinPluginLabel === undefined ? {} : { builtinPluginLabel: this.builtinPluginLabel })
+    }
+  }
+
+  private cacheCatalog(): void {
+    if (this.hostToolsCache === undefined) return
+    void writeCachedToolCatalog({
+      tools: this.hostToolsCache,
+      builtin: this.builtinTools,
+      ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
+      ...(this.builtinPluginLabel === undefined ? {} : { builtinPluginLabel: this.builtinPluginLabel })
+    })
+  }
+
+  /**
+   * Read the preset layer above one agent. The agent scope masks what it inherits,
+   * so the parent view is the unrestricted catalog the picker must show; the
+   * adapter's own scoped tool registrations are correctly absent from it.
+   */
+  private captureToolCatalog(scopeCtx: Context | undefined): void {
+    if (scopeCtx === undefined) return
+    try {
+      const scope = scopeOf(scopeCtx)
+      const parent = scope === undefined ? undefined : scopeParentOf(scope)
+      if (parent === undefined) return
+      const schemas = scopeCtx.tools.schemas(parent)
+      if (schemas.length === 0) return
+      this.hostToolsCache = schemas.map((schema) => ({
+        name: schema.name,
+        description: schema.description
+      }))
+      this.cacheCatalog()
+    } catch {
+      // A host without the scope layer keeps whatever catalog it reported before.
+    }
+  }
+
+  /** Remember the memory tools this host turn registered; they stay available. */
+  private noteBuiltinTools(tools: readonly { name: string; description: string }[]): void {
+    if (tools.length === 0) return
+    const interaction = this.interactionService()
+    this.builtinTools = tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description
+    }))
+    this.builtinPlugin = interaction?.name ?? this.fiberPluginName() ?? this.builtinPlugin
+    this.builtinPluginLabel = interaction?.label ?? this.builtinPluginLabel
+    this.cacheCatalog()
+  }
+
+  /** The live interaction service, if the host plugin has provided one. */
+  private interactionService(): OneBotInteraction | undefined {
+    try {
+      return this.ctx.get("onebotInteraction")
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The Cordis fiber name, for providers that do not name themselves. */
+  private fiberPluginName(): string | undefined {
+    try {
+      const name = this.ctx.reflect._getImpl("onebotInteraction")?.fiber.name
+      return name === undefined || name === "root" ? undefined : name
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Mask the host globals this scope inherits. Unchecked means denied: the
+   * allowlist is always applied, and an empty one hides every global tool. Names
+   * the running host no longer registers are dropped instead of failing setup.
+   */
+  private applyToolRestriction(entry: SessionEntry, scopeCtx: Context | undefined): void {
+    if (entry.adopted === true || entry.restricted === true || scopeCtx === undefined) return
+    const tools = scopeCtx.tools
+    if (tools === undefined || typeof tools.restrict !== "function") return
+    try {
+      const known = new Set((this.hostToolsCache ?? []).map((tool) => tool.name))
+      const allow = this.source().allowedTools.filter((name) => known.has(name))
+      tools.restrict({ allow })
+      entry.restricted = true
+    } catch (error) {
+      // A host that refuses the mask must still answer the message.
+      this.ctx.logger.warn(
+        `onebot: tool restriction unavailable: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+
   private async run(
     entry: SessionEntry,
     event: OneBotMessageEvent,
@@ -688,6 +844,10 @@ export class OneBotClient {
     quoted?: string
   ): Promise<void> {
     const { agent } = entry.handle
+    this.captureToolCatalog(agent.ctx)
+    // Unchecked means denied, so the mask is applied before the first step of
+    // every owned agent; the settings picker is what re-enables anything.
+    this.applyToolRestriction(entry, agent.ctx)
     const invalidated = turn?.invalidated
     await agent.whenIdle()
     if (this.stopped) throw new Error("onebot: client is stopped")
@@ -734,9 +894,14 @@ export class OneBotClient {
     // Host tools belong to this turn: register them for the request and drop them
     // with the turn so a later message cannot call into a closed memory turn.
     const disposers: Array<() => void> = []
+    if (turn !== undefined) this.noteBuiltinTools(turn.tools)
     if (turn !== undefined && entry.scope !== undefined) {
       try {
+        const blocked = new Set(this.source().disabledBuiltinTools)
         for (const tool of turn.tools) {
+          // The interaction plugin hands its tools to this adapter, so the
+          // settings page can leave one out before it ever reaches the agent.
+          if (blocked.has(tool.name)) continue
           disposers.push(
             entry.scope.tools.register({
               ...tool,

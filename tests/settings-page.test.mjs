@@ -224,6 +224,17 @@ await test("line fields trim, drop blanks and deduplicate", () => {
   assert.deepEqual(parseValue(fieldOf("imageHosts"), ""), [])
 })
 
+await test("the tool picker stores a deduplicated name set", () => {
+  const row = fieldOf("allowedTools")
+  assert.equal(row.kind, "tools")
+  assert.deepEqual(parseValue(row, "edit, grep ,edit"), ["edit", "grep"])
+  assert.equal(formatValue(row, ["edit", "grep"]), "edit,grep")
+  assert.equal(changed(row, "grep,edit", ["edit", "grep"]), false)
+  assert.equal(changed(row, "edit", []), true)
+  assert.deepEqual(parseValue(row, ""), [])
+  assert.equal(fieldOf("disabledBuiltinTools").kind, "tools")
+})
+
 await test("the persona paragraph keeps its text verbatim", () => {
   const row = fieldOf("persona")
   const text = "你是一只鲸鱼娘。\n每次最多说 3 句话。"

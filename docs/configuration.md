@@ -58,6 +58,15 @@
 | `groupMentionOnly` | `true` | 群聊仅在 @、引用机器人或命中关键词时响应 |
 | `groupKeywords` | `[]` | 群聊唤醒关键词，命中任意一个即响应 |
 
+### 工具
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `allowedTools` | `[]` | 允许会话使用的 DSH 全局工具；设置页勾选，默认全部禁止 |
+| `disabledBuiltinTools` | `[]` | 禁用的记忆插件内置工具；默认全部启用，取消勾选后不再注册给模型 |
+
+设置页的“工具”页把宿主全局工具和交互插件提供的工具分开列出：前者按宿主提供的分组展示，宿主没有分组信息时统一归入“全局工具”；后者复用提供服务的插件在侧边栏登记的名称（按当前界面语言显示），插件未提供该名称时回退到插件名。
+
 ### 回复行为
 
 | 字段 | 默认值 | 说明 |
@@ -125,6 +134,8 @@
     heartbeatTimeout: 120000
     commandPrefix: ''
     persona: ''
+    allowedTools: []
+    disabledBuiltinTools: []
     segmentedReply: false
     segmentedReplyPattern: '.*?[。？！~…]+|.+$'
     segmentedReplyMaxChars: 150
