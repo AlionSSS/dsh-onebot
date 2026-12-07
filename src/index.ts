@@ -66,6 +66,7 @@ export {
 } from "./config/field-schema"
 export { registerOneBotStatusGateway } from "./gateway"
 export { createOneBotTransport } from "./protocol/transport"
+export { SerialQueue } from "./conversation/serial-queue"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./conversation/images"
 export {
   hasMutableRoute,

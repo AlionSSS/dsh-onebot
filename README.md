@@ -54,6 +54,7 @@ dsh plugin --profile web add dsh-onebot
 | [配置参考](docs/configuration.md) | 传输模式、全部配置项、配置示例、生效时机与设置页 |
 | [消息处理](docs/messaging.md) | 触发与回复控制、会话模型、群聊上下文、引用与发送者提醒、回复与分段、图片、会话命令 |
 | [扩展接口](docs/extensions.md) | `onebot/reply` 钩子、`onebotObserver`、`onebotInteraction` |
+| [故障排查](docs/troubleshooting.md) | 运行期日志、会话事件流、工作区记账、会话 id 复用与重建、OneBot HTTP 测试消息 |
 
 ## 开发
 
