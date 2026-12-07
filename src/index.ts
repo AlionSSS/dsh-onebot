@@ -114,12 +114,15 @@ export {
 export {
   SESSION_WORKSPACE_TITLE,
   archiveSessionFromSidebar,
+  attachMissingSessions,
+  attachSessionToWorkspace,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,
   unarchiveSessionFromSidebar,
   type SessionWorkspace,
-  type SessionWorkspaceRegistry
+  type SessionWorkspaceRegistry,
+  type StoredConversation
 } from "./conversation/session-workspace"
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
@@ -134,6 +137,12 @@ export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   ctx.inject(["settings"], (sctx) =>
     sctx.effect(() => sctx.settings.configure({ auto: false }, ctx.fiber))
   )
+  // Stored sessions can be read only once persistence is mounted, and the
+  // regroup needs the workspace service; both may appear after this plugin
+  // applies, so wait for them instead of racing the startup order.
+  ctx.inject(["sessionPersistence", "workspaceRegistry"], () => {
+    void client.regroupStoredSessions()
+  })
   registerOneBotStatusGateway(ctx, {
     status: () => client.status(),
     models: createModelCatalogReader(ctx),

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
+import { mkdtemp, mkdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import {
   archiveSessionFromSidebar,
+  attachMissingSessions,
+  attachSessionToWorkspace,
   escapeSessionDirectory,
   sessionControlOf,
   unarchiveSessionFromSidebar
@@ -46,4 +51,110 @@ void test("a deleted session is archived instead of detached", async () => {
     { archived: "onebot:42:onebot-v11:group:8:-:-", options: { stopActivity: true } },
     { unarchived: "onebot:42:onebot-v11:group:8:-:-" }
   ])
+})
+
+void test("a recreated session drops the deleted predecessor's slot before attaching", async () => {
+  const calls = []
+  const members = ["onebot:42:onebot-v11:private:-:-:7"]
+  const workspace = {
+    get sessionIds() {
+      return [...members]
+    },
+    async attachSession(sessionId) {
+      calls.push({ attach: sessionId })
+      members.unshift(sessionId)
+    },
+    async detachSession(sessionId) {
+      calls.push({ detach: sessionId })
+      const at = members.indexOf(sessionId)
+      if (at !== -1) members.splice(at, 1)
+    }
+  }
+  const grouped = await attachSessionToWorkspace(workspace, "onebot:42:onebot-v11:private:-:-:7", {
+    recreated: true
+  })
+  assert.equal(grouped, true)
+  assert.deepEqual(calls, [
+    { detach: "onebot:42:onebot-v11:private:-:-:7" },
+    { attach: "onebot:42:onebot-v11:private:-:-:7" }
+  ])
+})
+
+void test("an accounted session is left alone", async () => {
+  const calls = []
+  const workspace = {
+    sessionIds: ["onebot:42:onebot-v11:private:-:-:7"],
+    async attachSession(sessionId) {
+      calls.push({ attach: sessionId })
+    },
+    async detachSession(sessionId) {
+      calls.push({ detach: sessionId })
+    }
+  }
+  assert.equal(await attachSessionToWorkspace(workspace, "onebot:42:onebot-v11:private:-:-:7"), true)
+  assert.deepEqual(calls, [])
+  assert.equal(await attachSessionToWorkspace(undefined, "onebot:42:onebot-v11:private:-:-:7"), false)
+})
+
+void test("startup regrouping attaches only stored conversations under the workspace directory", async () => {
+  const home = await mkdtemp(join(tmpdir(), "onebot-workspace-"))
+  await mkdir(join(home, "onebot"))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const calls = []
+    const warnings = []
+    const workspace = {
+      sessionIds: ["onebot:42:onebot-v11:group:8:-:-"],
+      async attachSession(sessionId) {
+        calls.push(sessionId)
+      }
+    }
+    const attached = await attachMissingSessions(
+      workspace,
+      [
+        { id: "onebot:42:onebot-v11:group:8:-:-", cwd: join(home, "onebot") },
+        { id: "onebot:42:onebot-v11:private:-:-:7", cwd: join(home, "onebot") },
+        { id: "onebot:42:onebot-v11:private:-:-:8", cwd: join(home, "somewhere-else") },
+        { id: "session-abc", cwd: join(home, "onebot") }
+      ],
+      (message) => warnings.push(message)
+    )
+    assert.equal(attached, 1)
+    assert.deepEqual(calls, ["onebot:42:onebot-v11:private:-:-:7"])
+    assert.deepEqual(warnings, [])
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
+void test("startup regrouping reports a refusal and keeps going", async () => {
+  const home = await mkdtemp(join(tmpdir(), "onebot-workspace-"))
+  await mkdir(join(home, "onebot"))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const warnings = []
+    const workspace = {
+      sessionIds: [],
+      async attachSession(sessionId) {
+        if (sessionId.endsWith(":7")) throw new Error("cwd resolves elsewhere")
+      }
+    }
+    const attached = await attachMissingSessions(
+      workspace,
+      [
+        { id: "onebot:42:onebot-v11:private:-:-:7", cwd: join(home, "onebot") },
+        { id: "onebot:42:onebot-v11:private:-:-:8", cwd: join(home, "onebot") }
+      ],
+      (message) => warnings.push(message)
+    )
+    assert.equal(attached, 1)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /could not group onebot:42:onebot-v11:private:-:-:7/)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
 })

@@ -42,6 +42,8 @@ import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
 import {
   archiveSessionFromSidebar,
+  attachMissingSessions,
+  attachSessionToWorkspace,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,
@@ -166,7 +168,7 @@ export class OneBotClient {
       },
       ctx.logger
     )
-    const warn = (message: string): void => ctx.logger.warn(message)
+    const warn = (message: string): void => this.warnVisible(message)
     this.queue = new SerialQueue(warn)
     this.groupContext = new GroupContext({
       loadImages: async (sources) =>
@@ -207,6 +209,42 @@ export class OneBotClient {
         this.builtinPlugin = this.builtinPlugin ?? catalog.builtinPlugin
         this.builtinPluginLabel = this.builtinPluginLabel ?? catalog.builtinPluginLabel
       })
+  }
+
+  /**
+   * Report a failure the administrator must be able to read later. The host
+   * keeps its logger in a ring buffer that the launcher never sees, so the
+   * process stderr carries the same line into the runtime log.
+   */
+  private warnVisible(message: string): void {
+    this.ctx.logger.warn(message)
+    console.warn(`[onebot] ${message}`)
+  }
+
+  /**
+   * Re-group stored OneBot conversations the sidebar lost track of.
+   *
+   * The registry's cwd index only lives as long as the host process: a row it
+   * pruned against a stale entry stays in "ungrouped" until something attaches
+   * it again, while a fresh process rebuilds that index from the stored headers.
+   * Call this once per process, when persistence is available.
+   */
+  async regroupStoredSessions(): Promise<void> {
+    const persistence = this.ctx.get("sessionPersistence")
+    if (persistence === undefined) return
+    try {
+      const workspace = await ensureSessionWorkspace(this.ctx)
+      if (workspace === undefined) return
+      const sessions = (await persistence.list()).map((snapshot) => ({
+        id: snapshot.header.id,
+        cwd: snapshot.header.cwd
+      }))
+      await attachMissingSessions(workspace, sessions, (message) => this.warnVisible(message))
+    } catch (error) {
+      this.warnVisible(
+        `onebot: failed to regroup the stored sessions: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
   }
 
   restart(): void {
@@ -319,7 +357,7 @@ export class OneBotClient {
     if (this.stopped) return
     const event = parseEvent(value)
     if (event === undefined) {
-      this.ctx.logger.warn("onebot: ignored malformed event")
+      this.warnVisible("onebot: ignored malformed event")
       return
     }
     const observed = structuredClone(event.raw)
@@ -327,19 +365,35 @@ export class OneBotClient {
     // Every wire event names the account it belongs to.
     if ("self_id" in event && isId(event.self_id)) this.selfId = String(event.self_id)
     if (!isMessageEvent(event) || event.post_type !== "message") return
+    this.traceIngress(event)
     const config = this.source()
-    if (!replyAllowed(event, config)) return
+    if (!replyAllowed(event, config)) {
+      this.traceDrop(event, "chat is not allowed to talk to this account")
+      return
+    }
     const key = sessionKey(event)
     // Governance off leaves every slash line to the ordinary chat path.
     if (config.commandGovernance) {
       // Local session maintenance never reaches the interaction hook or the Agent.
       const control = sessionControlOf(messageText(event))
       if (control !== undefined) {
-        if (event.message_type === "private" && event.sub_type !== "friend") return
-        if (!commandAllowed(event, config)) return
+        if (event.message_type === "private" && event.sub_type !== "friend") {
+          this.traceDrop(event, "private control line outside a friend chat")
+          return
+        }
+        if (!commandAllowed(event, config)) {
+          this.traceDrop(event, "control line not allowed in this chat")
+          return
+        }
         const roles = control === "reset" ? config.commandResetRoles : config.commandNewRoles
-        if (!commandRoleAllowed(event, roles, config.commandAdminIds)) return
-        if (event.message_id === undefined || this.duplicate(event)) return
+        if (!commandRoleAllowed(event, roles, config.commandAdminIds)) {
+          this.traceDrop(event, "sender has no role for this control line")
+          return
+        }
+        if (event.message_id === undefined || this.duplicate(event)) {
+          this.traceDrop(event, event.message_id === undefined ? "control without id" : "duplicate id")
+          return
+        }
         this.queue.enqueue(key, async () => {
           const text = await this.runSessionControl(key, control)
           if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
@@ -356,11 +410,20 @@ export class OneBotClient {
         return
       }
       if (command !== undefined) {
-        if (event.message_type === "private" && event.sub_type !== "friend") return
-        if (!commandAllowed(event, config)) return
+        if (event.message_type === "private" && event.sub_type !== "friend") {
+          this.traceDrop(event, "private command outside a friend chat")
+          return
+        }
+        if (!commandAllowed(event, config)) {
+          this.traceDrop(event, "command not allowed in this chat")
+          return
+        }
         // Host commands are authorized by the plugin that provides them; the
         // adapter only decides which chats see them at all.
-        if (event.message_id === undefined || this.duplicate(event)) return
+        if (event.message_id === undefined || this.duplicate(event)) {
+          this.traceDrop(event, event.message_id === undefined ? "command without id" : "duplicate id")
+          return
+        }
         // Start the command in ingress order; only its delivery waits on earlier Agent replies.
         const response = this.runCommand(command)
         this.queue.enqueue(key, async () => {
@@ -377,7 +440,10 @@ export class OneBotClient {
         return
       }
     }
-    if (this.duplicate(event)) return
+    if (this.duplicate(event)) {
+      this.traceDrop(event, "duplicate id")
+      return
+    }
     if (!replyTriggered(event, config, this.reply.sentMessageIds)) {
       // Members share one group conversation, so an unaddressed remark still
       // matters to the next turn. Nothing leaves memory here and no turn runs.
@@ -389,7 +455,13 @@ export class OneBotClient {
     }
     const text = messageContent(event, config.commandPrefix)
     const sources = imageSources(event)
-    if (text === "" && sources.length === 0) return
+    if (text === "" && sources.length === 0) {
+      this.traceDrop(event, "empty body")
+      return
+    }
+    // A turn still running at this key means the message waits for it; a stuck
+    // predecessor is exactly what makes a reply arrive late or never.
+    if (this.queue.busy(key)) console.warn(`[onebot] queued behind an unfinished turn: ${key}`)
     this.queue.enqueue(key, async () => {
       if (!replyTriggered(event, this.source(), this.reply.sentMessageIds)) return
       // The quoted message becomes its own block, so the reply id marker is dropped
@@ -415,6 +487,22 @@ export class OneBotClient {
         if (turn !== undefined) this.closeTurn(turn)
       }
     })
+  }
+
+  /**
+   * One stderr line per inbound message.
+   *
+   * Nothing else in the adapter records an event that produced no reply, and
+   * the host logger never reaches a file: without this line a swallowed
+   * message and a message the platform never forwarded look the same.
+   */
+  private traceIngress(event: OneBotMessageEvent): void {
+    console.warn(`[onebot] ingress ${describeChat(event)} msg=${event.message_id ?? "-"}`)
+  }
+
+  /** One stderr line explaining why an inbound message ran no turn. */
+  private traceDrop(event: OneBotMessageEvent, reason: string): void {
+    console.warn(`[onebot] dropped ${describeChat(event)} msg=${event.message_id ?? "-"}: ${reason}`)
   }
 
   private async runCommand(
@@ -692,9 +780,45 @@ export class OneBotClient {
         `onebot: session workspace unavailable: ${error instanceof Error ? error.message : String(error)}`
       )
     }
-    const handle = exists
-      ? await this.ctx.agents.resume({ resumeSessionId: sessionId, ...options })
-      : await this.ctx.agents.create({ sessionId, meta: { cwd }, ...options })
+    // An archived conversation is rejected by the host's archived-session gate
+    // before any model step, so an inbound message must restore it first. A
+    // delete that could not remove the stored log leaves the id in the archive
+    // set, and resuming it here would otherwise stay mute until a manual restore.
+    try {
+      await unarchiveSessionFromSidebar(this.ctx, sessionId)
+    } catch (error) {
+      this.ctx.logger.warn(
+        `onebot: failed to restore the session in the workspace: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    // Opening the stored log can fail even though the host still lists the id:
+    // a delete removes the file first and the archive mark later, so a resume
+    // meets a missing log and a create meets an archived id. Either way the
+    // conversation must still answer, so a failed open rebuilds the log under
+    // the same id instead of letting the message disappear.
+    let recreated = !exists
+    let handle: AgentHandle
+    try {
+      handle = exists
+        ? await this.ctx.agents.resume({ resumeSessionId: sessionId, ...options })
+        : await this.ctx.agents.create({ sessionId, meta: { cwd }, ...options })
+    } catch (error) {
+      this.warnVisible(
+        `onebot: ${exists ? "resume" : "create"} failed for ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }; rebuilding the conversation`
+      )
+      // A rebuilt log is a new conversation, so it starts in the workspace
+      // directory even when the failed open was a resume of the old path.
+      if (workspace !== undefined) cwd = sessionWorkspaceDirectory()
+      recreated = true
+      try {
+        await unarchiveSessionFromSidebar(this.ctx, sessionId)
+      } catch {
+        // The create below reports the failure that matters.
+      }
+      handle = await this.ctx.agents.create({ sessionId, meta: { cwd }, ...options })
+    }
     if (this.stopped) {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
@@ -704,12 +828,18 @@ export class OneBotClient {
     this.titleSession(key, entry)
     if (workspace !== undefined) {
       try {
-        await workspace.attachSession(sessionId)
-        // A deleted conversation keeps its id in the host's archive set; the
-        // fresh session that takes the id over must be visible again.
-        if (!exists) await unarchiveSessionFromSidebar(this.ctx, sessionId)
+        // A recreate reuses the id its deleted predecessor still owns in the
+        // workspace account, so the slot must be dropped before the attach can
+        // validate the new cwd; otherwise the following write silently prunes
+        // the row into "ungrouped". A resume whose row already vanished from
+        // the account takes the same path, which restores it.
+        const grouped = await attachSessionToWorkspace(workspace, sessionId, { recreated })
+        if (!grouped)
+          this.warnVisible(
+            `onebot: session ${sessionId} is not grouped under the OneBot workspace; check its stored cwd`
+          )
       } catch (error) {
-        this.ctx.logger.warn(
+        this.warnVisible(
           `onebot: failed to group the session: ${error instanceof Error ? error.message : String(error)}`
         )
       }
@@ -1026,4 +1156,10 @@ export class OneBotClient {
       return undefined
     }
   }
+}
+
+/** Compact "group 123" / "private 456" label carried by the runtime log lines. */
+function describeChat(event: OneBotMessageEvent): string {
+  if (event.message_type === "group") return `group ${String(event.group_id ?? "-")}`
+  return `private ${String(event.user_id ?? "-")}`
 }

@@ -4,7 +4,7 @@
  * carries instead of the client's "Untitled".
  */
 
-import { mkdir } from "node:fs/promises"
+import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { Context } from "@deepseek-ai/cordis"
 import { parseOneBotSessionId } from "./session-admin"
@@ -13,9 +13,15 @@ import { sessionStorageRoot } from "./session-control"
 /** Workspace title shown in the DSH session list. */
 export const SESSION_WORKSPACE_TITLE = "OneBot"
 
+/** Prefix of every adapter-owned session id; see `parseOneBotSessionId`. */
+const sessionPrefix = "onebot:"
+
 /** One Workspace entity, as far as the adapter needs it. */
 export interface SessionWorkspace {
+  /** Header-validated members in display order, filtered by the host's index. */
+  readonly sessionIds?: readonly string[]
   attachSession(sessionId: string): Promise<void>
+  detachSession?(sessionId: string): Promise<void>
 }
 
 /** The host's `workspaceRegistry` service; absent on hosts without a workspace UI. */
@@ -72,6 +78,97 @@ export async function ensureSessionWorkspace(ctx: Context): Promise<SessionWorks
 export async function archiveSessionFromSidebar(ctx: Context, sessionId: string): Promise<void> {
   const registry = ctx.get("workspaceRegistry")
   await registry?.archiveSession(sessionId, { stopActivity: true })
+}
+
+/**
+ * Record a conversation as a member of the OneBot workspace.
+ *
+ * A conversation keeps the same deterministic id for its whole life, including
+ * across a deletion. The registry only hides a deleted row from the sidebar
+ * (archive) and keeps its accounting slot, so re-attaching the recreated id
+ * looks already-accounted: the attach skips the cwd check, and the write that
+ * follows prunes the slot as a canonical-cwd mismatch, which drops the new row
+ * into "ungrouped". Detaching first (when the id is fresh or currently
+ * unaccounted) forces the attach through cwd validation and re-indexing, so a
+ * session whose stored header points at the workspace is recorded again.
+ *
+ * @param workspace - Workspace resolved for this host; absent hosts keep the
+ *   process cwd and no grouping.
+ * @param sessionId - Conversation being opened.
+ * @param options.recreated - True when this open created a new log under an id
+ *   a deleted predecessor may still own.
+ * @returns True when the row is a member afterwards.
+ */
+export async function attachSessionToWorkspace(
+  workspace: SessionWorkspace | undefined,
+  sessionId: string,
+  options: { readonly recreated?: boolean } = {}
+): Promise<boolean> {
+  if (workspace === undefined) return false
+  const accounted = workspace.sessionIds?.includes(sessionId) === true
+  if (!accounted || options.recreated === true) {
+    await workspace.detachSession?.(sessionId)
+    await workspace.attachSession(sessionId)
+  }
+  return workspace.sessionIds?.includes(sessionId) !== false
+}
+
+/** The header facts regrouping needs from a stored session. */
+export interface StoredConversation {
+  readonly id: string
+  readonly cwd?: string
+}
+
+/**
+ * Group every stored OneBot conversation whose header cwd is the workspace
+ * directory but that the sidebar no longer lists there.
+ *
+ * Membership survives only in the host's process-local cwd index once a row is
+ * filtered out, so the start of a process - when the registry rebuilds that
+ * index from the stored headers - is the moment a lost row can be recorded
+ * again without waiting for its next message. Best effort: one failure is
+ * reported and the rest still run.
+ *
+ * @param workspace - Resolved OneBot workspace, absent hosts group nothing.
+ * @param sessions - Stored session headers to inspect.
+ * @param warn - Sink for a conversation that still could not be attached.
+ * @returns Number of rows attached by this pass.
+ */
+export async function attachMissingSessions(
+  workspace: SessionWorkspace | undefined,
+  sessions: readonly StoredConversation[],
+  warn: (message: string) => void
+): Promise<number> {
+  if (workspace === undefined) return 0
+  const directory = await canonicalDirectory(sessionWorkspaceDirectory())
+  if (directory === undefined) return 0
+  const member = new Set(workspace.sessionIds ?? [])
+  let attached = 0
+  for (const session of sessions) {
+    if (member.has(session.id) || !session.id.startsWith(sessionPrefix)) continue
+    if (session.cwd === undefined) continue
+    if ((await canonicalDirectory(session.cwd)) !== directory) continue
+    try {
+      await workspace.attachSession(session.id)
+      member.add(session.id)
+      attached += 1
+    } catch (error) {
+      warn(
+        `onebot: could not group ${session.id} under the OneBot workspace: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+  }
+  return attached
+}
+
+async function canonicalDirectory(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path)
+  } catch {
+    return undefined
+  }
 }
 
 /**
