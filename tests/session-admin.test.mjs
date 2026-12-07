@@ -32,6 +32,22 @@ await test("session ids split back into their conversation", () => {
   assert.equal(parseOneBotSessionId("onebot:42:other:private:-:-:7"), undefined)
 })
 
+await test("a rebuilt conversation keeps its chat when the id carries a counter", () => {
+  // A delete can leave the host owning the old id, so the rebuilt log takes a
+  // `~n` suffix; the settings page still has to report the same conversation.
+  assert.deepEqual(parseOneBotSessionId(`${privateId}~1`), {
+    selfId: "2670210348",
+    kind: "private",
+    userId: "444066154"
+  })
+  assert.deepEqual(parseOneBotSessionId(`${groupId}~2`), {
+    selfId: "2670210348",
+    kind: "group",
+    groupId: "960524757"
+  })
+  assert.equal(sessionTitleOf(`${privateId}~1`), "私聊 444066154")
+})
+
 await test("session titles mirror the settings page labels", () => {
   assert.equal(sessionTitleOf(groupId), "群聊 960524757")
   assert.equal(sessionTitleOf(privateId), "私聊 444066154")

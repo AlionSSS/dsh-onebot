@@ -117,6 +117,7 @@ export {
   archiveSessionFromSidebar,
   attachMissingSessions,
   attachSessionToWorkspace,
+  detachOrphanedSessions,
   ensureSessionWorkspace,
   sessionTitleOf,
   sessionWorkspaceDirectory,

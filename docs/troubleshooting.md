@@ -1,6 +1,6 @@
 # 故障排查
 
-面向「消息发出去了但机器人没回复」「会话落进了未分组」这类运行期问题。按下面顺序看：插件日志 → 会话事件流 → 工作区记账 → OneBot 侧日志。
+面向「消息发出去了但机器人没回复」「会话落进了未分组」「删掉的会话又出现在列表里」这类运行期问题。按下面顺序看：插件日志 → 会话事件流 → 工作区记账 → OneBot 侧日志。
 
 ## 运行期日志
 
@@ -35,12 +35,22 @@ Select-String -Path "$env:LOCALAPPDATA\isla-memory\m6-live\logs\runtime-*.err.lo
 | --- | --- |
 | `ingress <group N\|private N> msg=<id>` | 消息已进入适配器。没有这一行说明消息没到 DSH |
 | `dropped <chat> msg=<id>: <原因>` | 被规则拦下：聊天不在允许范围、发送者没有该命令的权限、重复 id、空消息体等 |
-| `open <session id>: <步骤>` | 打开会话的每一步：`listing the stored conversations`、`stored=<bool>`、`archive mark cleared`、`resuming/creating`、`resumed/created`、`attaching to the workspace (recreated=<bool>)`、`attached=<bool>` |
+| `open <session id>: listing the stored conversations` / `stored=<bool>` | 开始解析该聊天续哪个会话；`stored=true` 走 resume，`false` 走 create。`stored=false as <id>` 表示沿用此前重建出的派生 id |
+| `open <session id>: archive mark cleared` / `no stored conversation, the archive mark stays` | 只有存储里仍有该会话时才清归档标记；已删除的会话保留标记，避免空槽位重新出现 |
+| `open <session id>: adopted the live agent of the stored conversation` / `a live agent outlived its deleted session; opening a new one` | 借用宿主已打开的同 id Agent 前，先确认存储仍拥有该会话 |
+| `open <session id>: resuming` / `creating` / `resumed` / `created` | 打开存储日志。停在 `creating` 而没有 `created`，就是 `agents.create` 失败 |
+| `open <session id>: recreating as <id>` / `<id> is still taken; trying the next rebuilt id` | 打开失败后的就地重建，必要时换 `~n` 派生 id |
+| `open <session id>: attaching to the workspace (recreated=<bool>)` / `attached=<bool>` | 重建后重新归组，`attached=false` 表示 cwd 没对上 |
+| `startup: <N> stored conversation(s), <M> workspace member(s)` | 启动自愈的输入规模。M 是宿主索引到的成员数，没有日志的槽位已被过滤在外 |
+| `startup: dropped <N> deleted row(s) from the workspace` | 启动时对「有槽位、无存储」的 OneBot 行做归档隐藏；只有索引仍返回该行时才会命中 |
+| `control <session id>: dropped the deleted row from the workspace` | 删除会话后摘掉其工作区槽位 |
 | `turn <chat>: followup` / `agent idle` / `sending the reply` | 一个回合的三个阶段。停在 `followup` 之后的第一个缺口，就是断点 |
+| `turn <chat>: no assistant text, nothing to send` | 回合结束但没有模型文本。配合事件流看是模型没输出，还是 Agent 已停泊 |
 | `queued behind an unfinished turn: <session id>` | 上一条消息的回合还没结束，本条在排队 |
 | `message handling failed at <session id>: <stack>` | 队列任务抛出异常，附完整堆栈 |
 | `resume/create failed for <id>: <error>; rebuilding the conversation` | 打开失败后已就地重建 |
 | `failed to restore the session in the workspace: <error>` | 宿主拒绝清除归档标记 |
+| `failed to drop the deleted session from the workspace: <error>` | 宿主拒绝摘除槽位；该槽位已无日志，不会再渲染 |
 | `tool restriction unavailable: <error>` | 工具遮罩被宿主拒绝，此时全部宿主工具会暴露 |
 
 判读顺序：先确认有 `ingress`，再看有没有 `dropped`，然后看 `open` 停在哪一步，最后看 `turn`。
@@ -87,7 +97,26 @@ node -e "const z=require('node:zlib'),fs=require('node:fs');const t=z.zstdDecomp
 - `tables.workspaces.<id>.sessionIds`：工作区成员，按存储头的 `cwd` 校验。
 - `global.archivedSessionIds`：被删除会话的 id，宿主用它把行从侧栏隐藏。
 
-宿主的 cwd 索引是**进程级缓存**：一行被剪掉后，同进程内不会自动回来，只有新进程启动、从存储头重建索引时才恢复。`regroupStoredSessions()` 正是在插件启动、`sessionPersistence` 与 `workspaceRegistry` 就绪后跑一次。
+记账槽位与存储日志是两套东西，排查时要分开看：
+
+- **有槽位、无存储**：渲染时会被存储过滤掉，但条目留在文件里；`sessionIds` 的 getter 往往也不再返回它，插件无从 detach，只能靠归档标记隐藏。
+- **有存储、无槽位**：会话掉进「未分组」，由 `attachMissingSessions` 在启动时补回。
+- **有槽位、有存储但 cwd 对不上**：宿主会剪掉槽位，见下一节的重建规则。
+
+宿主的 cwd 索引是**进程级缓存**：一行被剪掉后，同进程内不会自动回来，只有新进程启动、从存储头重建索引时才恢复。`regroupStoredSessions()` 正是在插件启动、`sessionPersistence` 与 `workspaceRegistry` 就绪后跑一次，顺序是「先隐藏孤儿行（`detachOrphanedSessions`），再补回缺失成员（`attachMissingSessions`）」。
+
+## 清理空白会话
+
+宿主会在 `onebot` 目录下生成没有消息的 `session-<uuid>` 空白会话（cwd 指向 OneBot 工作区，因此被归进分组，界面显示「未命名」）。它们与适配器创建的确定性 id 会话无关，可以关闭宿主后直接删除：
+
+```powershell
+& "$env:LOCALAPPDATA\isla-memory\stop-gray.cmd"
+$base = "$env:LOCALAPPDATA\isla-memory\m6-live\sessions\--C-Users-alion-AppData-Local-isla-memory-m6-live-onebot--"
+Get-ChildItem -LiteralPath $base -Directory -Filter "session-*" | Remove-Item -Recurse -Force
+& "$env:LOCALAPPDATA\isla-memory\start-gray.cmd"
+```
+
+确定性 id 的目录名以 `onebot~003A` 开头，不会被这个过滤命中；删除前可先确认目标目录里只有 4–5 条 header 级事件、没有 `turn/start`。`workspace.json` 里对应的槽位不用手工改：宿主启动时按存储重建索引，没有日志的条目不会渲染。
 
 ## 为什么不回复：会话生命周期不变量
 
@@ -97,15 +126,16 @@ node -e "const z=require('node:zlib'),fs=require('node:fs');const t=z.zstdDecomp
 onebot:<self_id>:onebot-v11:<group|private>:<group_id>:<临时会话目标>:<对端 id>
 ```
 
-同一段聊天删了再建，id 不变。由此产生几条必须记住的语义：
+同一段聊天删了再建，默认沿用这个 id。由此产生几条必须记住的语义：
 
-1. **删除 = 归档 + 删日志**：`archiveSession(id, { stopActivity: true })` 把 id 放进 `archivedSessionIds`，`dropStoredSession` 删掉存储目录。删除不改变 id，也不清工作区里的记账槽位。
-2. **归档门**：宿主的「已归档」判定先于模型步骤。用同一个 id 重建会话前必须 `unarchiveSession(id)`，否则 `create` 不生效。
-3. **重建必须先 detach 再 attach**：宿主对「已记账」的 id 会跳过 cwd 校验，随后按 canonical cwd 把槽位剪掉，行就落入未分组。`attachSessionToWorkspace(..., { recreated: true })` 先 detach 就是为了这件事。
-4. **进程内状态是缓存**：`sessions`、`sessionPromises`、cwd 索引都只在本进程有效。重启能修好「删了不回复」和「落进未分组」，但那是绕过问题，不是修复。
-5. **已删除会话的 id 会在下次启动时从 `archivedSessionIds` 清掉**（因为存储已不存在），所以「重启后正常」不代表归档逻辑正确。
+1. **删除 = 归档 + 删日志 + 摘槽位**：`archiveSession(id, { stopActivity: true })` 把 id 放进 `archivedSessionIds`，`dropStoredSession` 删掉存储目录，随后尽力 `detachSession(id)` 摘掉记账槽位。宿主不提供 detach 时槽位会留下，但没有日志的空槽位不会被渲染。
+2. **归档标记只给还存在的会话清**：存储里仍有该会话时才 `unarchiveSession(id)`，否则归档门会让 resume 一直不出声；会话已删则保留标记——清掉它会让那条空槽位重新出现在侧栏，与重建的新会话并排显示成两条同名记录。
+3. **借用宿主已有 Agent 前先看存储**：`agents.get(id)` 命中不代表会话还在。删除只删存储，Agent 可能仍注册且已停泊，`followup` 会立即返回、不进入任何回合，表现为「消息收到了却不回复」。只有存储仍拥有该 id 时才 adopted。
+4. **id 被残留 Agent 占住时改用派生 id**：`create` 会以 `already exists` 失败。此时按 `key~1`、`key~2`… 重建（连同原 id 最多尝试 5 个候选）；解析会话 id 时剥离 `~n`，所以配置页与标题仍是同一个聊天，后续消息会 resume 那个派生会话，不会每轮分裂。
+5. **重建必须先 detach 再 attach**：宿主对「已记账」的 id 会跳过 cwd 校验，随后按 canonical cwd 把槽位剪掉，行就落入未分组。`attachSessionToWorkspace(..., { recreated: true })` 先 detach 就是为了这件事。
+6. **进程内状态是缓存，但重启不再是修复手段**：`sessions`、`sessionPromises`、cwd 索引都只在本进程有效；重建、派生 id 与启动清理都在进程内完成，重启只是恰好也清掉了残留 Agent。
 
-观察到「删了之后第一条消息无反应」时，按顺序核对：`archivedSessionIds` 里是否仍有该 id、`sessionIds` 里是否仍留着槽位、`sessions` 目录下有没有确定性 id 的日志、插件日志 `open` 停在哪一步。
+观察到「删了之后第一条消息无反应」时，按顺序核对：插件日志 `open` 停在哪一步、`resume/create failed` 给出的原因、是否出现 `a live agent outlived its deleted session`、`sessionIds` 里是否还留着没有日志的槽位。
 
 ## OneBot 侧
 
@@ -124,7 +154,7 @@ D:\robot\SnowLuma-v2.4.0-win-x64\logs\snowluma-<yyyy-MM-dd>.log
 
 ## 触发一条测试消息
 
-SnowLuma 同时开了 OneBot v11 HTTP 服务（`networks.httpServers`，默认 `http://127.0.0.1:3000/`），可直接调用任意 OneBot action，不需要经过 QQ 客户端。
+SnowLuma 同时开了 OneBot v11 HTTP 服务（`networks.httpServers`），可直接调用任意 OneBot action，不需要经过 QQ 客户端。
 
 令牌与端口的位置：
 
@@ -152,3 +182,13 @@ Invoke-RestMethod -Method Post -Uri ($base + "send_private_msg") `
 ```
 
 用 `send_private_msg` 触发一轮真实回合，是验证「删会话后能否重建并回复」最快的方式；它和用户手动发消息走同一条入站链路。
+
+## 工具在聊天里出现
+
+配置页没勾选的宿主工具却出现在会话里，按顺序看：
+
+1. `runtime-*.err.log` 里有没有 `tool restriction unavailable: <error>`。`tools.restrict()` 只接受宿主的全局工具名：空过滤器、宿主已不注册的名字、scope-local 名字都会让它抛错，抛错即整张遮罩失效，全部宿主工具暴露。
+2. 该会话是不是在 DSH 界面里开着。同一个 id 只有一个 Agent，界面开着时适配器借用（adopted）它；借用路径同样要施加遮罩，否则模型能看见界面会话的全部工具。
+3. 遮罩只在 Agent 的第一个回合前应用一次，配置改动对已运行的会话不追溯，需要新会话或重启宿主。
+
+`approval/policy` 与遮罩是两层：遮罩决定模型能看见哪些工具，审批策略决定调用时是否要人工确认。聊天侧没人点确认，`ask` 会让该回合一直等待，因此给 OneBot 会话选 preset 时要考虑这一点。

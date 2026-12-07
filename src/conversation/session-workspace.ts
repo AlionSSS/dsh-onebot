@@ -163,6 +163,49 @@ export async function attachMissingSessions(
   return attached
 }
 
+/**
+ * Hide workspace members that no longer have a stored conversation.
+ *
+ * A delete removes the log but the registry keeps the accounting slot, and a
+ * slot without a log still renders as a row: the sidebar then shows the
+ * deleted conversation beside the one that replaced it. The start of a process
+ * is the moment the registry rebuilds its index from the store, so orphans are
+ * handled there. `hide` is the archive call every host offers; a host that also
+ * exposes `detachSession` additionally drops the slot. Best effort: one
+ * failure is reported and the rest still run.
+ *
+ * @param workspace - Resolved OneBot workspace, absent hosts group nothing.
+ * @param sessions - Stored session headers that still exist.
+ * @param hide - Hides one id in the host's session list.
+ * @param warn - Sink for a row that still could not be handled.
+ * @returns Number of rows handled by this pass.
+ */
+export async function detachOrphanedSessions(
+  workspace: SessionWorkspace | undefined,
+  sessions: readonly StoredConversation[],
+  hide: (sessionId: string) => Promise<void>,
+  warn: (message: string) => void
+): Promise<number> {
+  if (workspace === undefined) return 0
+  const stored = new Set(sessions.map((session) => session.id))
+  let dropped = 0
+  for (const id of [...(workspace.sessionIds ?? [])]) {
+    if (!id.startsWith(sessionPrefix) || stored.has(id)) continue
+    try {
+      await hide(id)
+      await workspace.detachSession?.(id)
+      dropped += 1
+    } catch (error) {
+      warn(
+        `onebot: could not drop the deleted row ${id} from the workspace: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+  }
+  return dropped
+}
+
 async function canonicalDirectory(path: string): Promise<string | undefined> {
   try {
     return await realpath(path)

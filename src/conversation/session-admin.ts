@@ -86,8 +86,11 @@ export function parseOneBotSessionId(id: string): OneBotSessionTarget | undefine
   } catch {
     return undefined
   }
-  const [, selfId, , messageType, group, temporaryTarget, peer] = decoded
+  const [, selfId, , messageType, group, temporaryTarget, rawPeer] = decoded
   if (selfId === "" || (messageType !== "group" && messageType !== "private")) return undefined
+  // A conversation rebuilt while the host still owned its old id carries a
+  // numeric suffix on the trailing slot; the chat it belongs to is unchanged.
+  const peer = rawPeer?.replace(/~\d+$/, "")
   if (messageType === "group") {
     if (group === undefined || group === "-") return undefined
     return { selfId, kind: "group", groupId: group }

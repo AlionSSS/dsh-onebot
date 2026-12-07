@@ -7,6 +7,7 @@ import {
   archiveSessionFromSidebar,
   attachMissingSessions,
   attachSessionToWorkspace,
+  detachOrphanedSessions,
   escapeSessionDirectory,
   sessionControlOf,
   unarchiveSessionFromSidebar
@@ -157,4 +158,38 @@ void test("startup regrouping reports a refusal and keeps going", async () => {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
   }
+})
+
+void test("startup drops the workspace rows whose conversation is gone", async () => {
+  const calls = []
+  const members = [
+    "onebot:42:onebot-v11:private:-:-:7",
+    "onebot:42:onebot-v11:private:-:-:7~1",
+    "session-abc"
+  ]
+  const workspace = {
+    get sessionIds() {
+      return [...members]
+    },
+    async attachSession(sessionId) {
+      calls.push({ attach: sessionId })
+    },
+    async detachSession(sessionId) {
+      calls.push({ detach: sessionId })
+      const at = members.indexOf(sessionId)
+      if (at !== -1) members.splice(at, 1)
+    }
+  }
+  const dropped = await detachOrphanedSessions(
+    workspace,
+    [{ id: "onebot:42:onebot-v11:private:-:-:7~1" }],
+    async (sessionId) => calls.push({ hidden: sessionId }),
+    (message) => calls.push({ warned: message })
+  )
+  assert.equal(dropped, 1)
+  assert.deepEqual(calls, [
+    { hidden: "onebot:42:onebot-v11:private:-:-:7" },
+    { detach: "onebot:42:onebot-v11:private:-:-:7" }
+  ])
+  assert.deepEqual(members, ["onebot:42:onebot-v11:private:-:-:7~1", "session-abc"])
 })
