@@ -37,6 +37,7 @@ import {
   resolveModelSelection,
   type ModelSelection
 } from "../config/model-selection"
+import { ensureSystemRoleDefault, type SystemRoleOutcome } from "../config/provider-compat"
 import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
 import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
@@ -149,6 +150,9 @@ export class OneBotClient {
   private readonly reply: ReplyPipeline
   private readonly sessions = new Map<string, SessionEntry>()
   private readonly sessionPromises = new Map<string, Promise<SessionEntry>>()
+  /** Provider 的角色补齐：成功或已配置后不再执行，其余结果留给下一轮重试。 */
+  private readonly systemRolePromises = new Map<string, Promise<SystemRoleOutcome>>()
+  private readonly systemRoleWarned = new Set<string>()
   private readonly activeTurns = new Set<OneBotTurn>()
   private readonly seenMessageIds = new Set<string>()
   private readonly seenMessageOrder: string[] = []
@@ -196,6 +200,39 @@ export class OneBotClient {
   /** Bot-level chat model; an empty provider/model pair inherits the DSH default. */
   private modelSelection(): ModelSelection {
     return resolveModelSelection(this.ctx.agentDefaultModel.currentSelection(), this.source())
+  }
+
+  /**
+   * Ensure this route carries the persona as a `system` message.
+   *
+   * Third-party OpenAI-compatible gateways often implement only
+   * `system`/`user`/`assistant`/`tool` and silently drop `developer`, which the
+   * host picks for reasoning models by default. The host has no global compat
+   * default and provider config can only be replaced wholesale, so the switch is
+   * written through the settings channel the settings page itself uses.
+   *
+   * Only `set` and `present` are terminal, so a provider is settled after one
+   * attempt; the other outcomes mean the host had no settings service yet, the
+   * route was not listed, or the write was refused, all of which can change on
+   * the next turn and are retried there.
+   */
+  private async ensureSystemRole(provider: string): Promise<void> {
+    const running = this.systemRolePromises.get(provider)
+    if (running !== undefined) {
+      await running
+      return
+    }
+    const task = ensureSystemRoleDefault(this.ctx, provider)
+    this.systemRolePromises.set(provider, task)
+    const outcome = await task.catch((): SystemRoleOutcome => "failed")
+    if (outcome !== "set" && outcome !== "present") this.systemRolePromises.delete(provider)
+    if (outcome === "set") this.trace(`route ${provider}: wrote compat.supportsDeveloperRole=false`)
+    else if (outcome === "failed" && !this.systemRoleWarned.has(provider)) {
+      this.systemRoleWarned.add(provider)
+      this.warnVisible(
+        `onebot: could not disable the developer role for route ${provider}; the bot persona may be dropped by the gateway`
+      )
+    }
   }
 
   start(): void {
@@ -1123,6 +1160,10 @@ export class OneBotClient {
     // reads this selection, and a switch appends the usual model-changed notice.
     const wanted = this.modelSelection()
     pinModelSelection(agent, wanted)
+    // The persona travels in the system prompt; a gateway that drops the
+    // `developer` role would answer without it. Ask the provider config to use
+    // `system` before the step that reads this selection.
+    await this.ensureSystemRole(wanted.provider)
     // Group history and host memory are context for this message only; the durable
     // part is the sender-prefixed body plus the images this message carried.
     const leading: ContentBlock[] = []

@@ -74,6 +74,7 @@ export {
   resolveModelSelection,
   type ModelSelection
 } from "./config/model-selection"
+export { ensureSystemRoleDefault, type SystemRoleOutcome } from "./config/provider-compat"
 export {
   replyTriggered,
   commandAllowed,

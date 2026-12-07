@@ -9,6 +9,7 @@
 - [传输模式](#传输模式)
 - [配置项](#配置项)
 - [配置示例](#配置示例)
+- [模型路由与人格投递](#模型路由与人格投递)
 - [生效时机](#生效时机)
 - [设置页](#设置页)
 
@@ -160,6 +161,38 @@
     commandResetRoles: [systemAdmin]
     commandNewRoles: [systemAdmin]
 ```
+
+## 模型路由与人格投递
+
+`persona` 与频道说明都写进会话的系统提示词，由宿主在每次装配时随请求投递；适配器只提供文本，不决定报文的形态。首条指令消息用哪个角色，由宿主的 `llm-pi-ai` provider `compat` 决定：`model.reasoning` 为真且 `supportsDeveloperRole` 为真时发 `developer`，否则发 `system`（`@earendil-works/pi-ai` 的 `openai-completions` 适配器里就是 `instructionRole` 这一行）。
+
+pi-ai 只按 provider 名与 baseURL 子串识别网关（`deepseek.com`、`api.x.ai`、`openrouter`、`moonshot` 等），名单外的网关一律按标准 OpenAI 处理，于是第三方兼容网关会被发 `developer`。不少网关只实现 `system`/`user`/`assistant`/`tool` 四个角色，遇到 `developer` 会静默丢弃整条消息：请求照常返回、日志没有任何告警，但人格完全失效，模型会拿工作目录和工具名现编一个身份。
+
+所以第三方 OpenAI 兼容路由要按 `system` 投递。适配器会自己补齐，不需要手动改配置：每条路由第一次真正参与对话时，它通过设置页所用的同一条写入通道（宿主的 `settings` 服务）把 `compat.supportsDeveloperRole` 写成 `false`，落进当前 profile 的 `cordis.patch.yml`，效果与在设置页点保存相同。
+
+- 只在缺失时写：已经显式写过（`true` 或 `false`）就跳过，因此可以反复触发，也尊重用户在设置页的选择。
+- 每条路由每个进程只尝试一次，成功或确认已配置后不再重复；设置服务尚未就绪、路由不在可配置条目里、或写入被拒绝时都不阻塞对话，下一轮再试。
+- 写入后该路由的后续请求即按 `system` 投递，无需重启宿主。日志会打一行 `route <provider>: wrote compat.supportsDeveloperRole=false`，可据此自查。
+- 例外路由（OpenAI 官方、`openrouter` 的 `anthropic/*` 和 `openai/*`）在设置页显式写成 `true` 即可，插件不会覆盖已存在的值。
+
+需要显式钉住时，等价的手写形式是：
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      intern-ai:
+        compat:
+          supportsDeveloperRole: false
+```
+
+- `compat` 只能按 provider 配（宿主这一节的 `Config` 就是 `{ providers }`），没有全局开关；自动补齐按路由各写一次，不需要用户逐条维护。
+- 路由级 `compat` 与内置目录同名字段按字段合并，只写这一项不会盖掉 `thinkingFormat`、`requiresReasoningContentOnAssistantMessages` 之类的既有值。
+- 这个开关只改角色字符串，不影响思考：是否思考由模型条目的 `reasoningEfforts`（缺省时继承内置目录的 `reasoning`）决定，档位由 `thinkingFormat` 对应的字段发送。mimo 这类条目没写 `reasoningEfforts`，仍然继承 `reasoning: true`，因此同样需要这一项。
+- 自查方法：轨迹页里的「初始系统提示词」显示正常，模型却说自己不是那个人设（常表现为照 cwd、工具名或别处记忆编一个身份），基本就是这条。上版本遗留的手写配置仍然有效，但不再必需。
+- 判断依据是路由性质，不是模型是否思考：某条网关某次实测能接受 `developer` 不代表以后也接受，而丢消息不报错，不能把单次行为当契约。
+
+决策记录：`../../isla-memory-core/docs/adr/0021-system-role-for-openai-compatible-routes.md`。
 
 ## 生效时机
 
