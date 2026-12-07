@@ -373,11 +373,11 @@ export function replySegments(
  * caller then sends the reply unchanged. Matches keep their punctuation, so the
  * default pattern reproduces the sentence boundaries the model wrote.
  *
- * Every non-blank line is kept: text a pattern does not match (for example a
- * line without sentence punctuation) becomes its own part instead of being
- * silently dropped, and a punctuation-only tail stays with the sentence it
- * follows. Lines are split first because the default pattern's `.` and `$`
- * stop at line boundaries.
+ * `String.match` returns only the matches, so everything a pattern skips must
+ * be added back: an unmatched line (for example one without sentence
+ * punctuation) becomes its own part instead of vanishing, and a punctuation-only
+ * remainder stays with the sentence it follows. That is why this does not rely
+ * on `.` or `$` crossing newlines.
  */
 export function segmentedReplyParts(
   text: string,
@@ -396,37 +396,27 @@ export function segmentedReplyParts(
     return undefined
   }
   const parts: string[] = []
-  for (const line of text.split(/\r?\n/)) {
-    const body = line.trim()
-    if (body === '') continue
-    const matches = [...body.matchAll(pattern)]
-    if (matches.length === 0) {
-      parts.push(body)
-      continue
+  const push = (segment: string): void => {
+    const part = segment.trim()
+    if (part === '') return
+    const last = parts[parts.length - 1]
+    // A closing bracket or emoji left between two sentences belongs to the
+    // sentence before it, not to a message of its own.
+    if (last !== undefined && !/[\p{L}\p{N}]/u.test(part)) {
+      parts[parts.length - 1] = last + part
+      return
     }
-    const lineParts: string[] = []
-    let cursor = 0
-    for (const match of matches) {
-      const index = match.index ?? cursor
-      const gap = body.slice(cursor, index).trim()
-      if (gap !== '') lineParts.push(gap)
-      const part = match[0].trim()
-      if (part !== '') lineParts.push(part)
-      cursor = index + match[0].length
-    }
-    const tail = body.slice(cursor).trim()
-    if (tail !== '') lineParts.push(tail)
-    // A closing bracket or emoji left after the last punctuation belongs to
-    // the sentence it follows, not to a message of its own.
-    if (lineParts.length > 1) {
-      const last = lineParts[lineParts.length - 1]
-      const previous = lineParts[lineParts.length - 2]
-      if (last !== undefined && previous !== undefined && !/[\p{L}\p{N}]/u.test(last)) {
-        lineParts.splice(lineParts.length - 2, 2, previous + last)
-      }
-    }
-    parts.push(...lineParts)
+    parts.push(part)
   }
+  let cursor = 0
+  for (const match of text.matchAll(pattern)) {
+    if (match[0] === '') continue
+    const index = match.index ?? cursor
+    push(text.slice(cursor, index))
+    push(match[0])
+    cursor = index + match[0].length
+  }
+  push(text.slice(cursor))
   return parts.length > 1 ? parts : undefined
 }
 
