@@ -115,6 +115,7 @@ export {
   attachSessionToWorkspace,
   detachOrphanedSessions,
   ensureSessionWorkspace,
+  restoreArchivedSessions,
   sessionTitleOf,
   sessionWorkspaceDirectory,
   unarchiveSessionFromSidebar,

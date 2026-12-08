@@ -9,6 +9,7 @@ import {
   attachSessionToWorkspace,
   detachOrphanedSessions,
   escapeSessionDirectory,
+  restoreArchivedSessions,
   sessionControlOf,
   unarchiveSessionFromSidebar
 } from "../lib/index.js"
@@ -30,6 +31,43 @@ void test("escapeSessionDirectory mirrors the stored layout", () => {
     "onebot~003A42~003Aonebot-v11~003Agroup~003A8~003A-~003A-"
   )
   assert.equal(escapeSessionDirectory("plain-id_1.2"), "plain-id_1.2")
+})
+
+void test("an archived mark is lifted only for a conversation storage still holds", async () => {
+  const archived = [
+    "onebot:42:onebot-v11:group:8:-:-",
+    "onebot:42:onebot-v11:private:-:-:7",
+    "session-abc"
+  ]
+  const lifted = []
+  const warnings = []
+  const registry = {
+    get archivedSessionIds() {
+      return [...archived]
+    },
+    async create() {
+      throw new Error("a lift must not resolve the workspace")
+    },
+    async archiveSession() {},
+    async unarchiveSession(sessionId) {
+      if (sessionId === "onebot:42:onebot-v11:private:-:-:7") throw new Error("refused")
+      lifted.push(sessionId)
+    }
+  }
+  const ctx = { get: (name) => (name === "workspaceRegistry" ? registry : undefined) }
+  const count = await restoreArchivedSessions(
+    ctx,
+    [
+      { id: "onebot:42:onebot-v11:group:8:-:-" },
+      { id: "onebot:42:onebot-v11:private:-:-:7" },
+      { id: "session-abc" }
+    ],
+    (message) => warnings.push(message)
+  )
+  assert.equal(count, 1)
+  assert.deepEqual(lifted, ["onebot:42:onebot-v11:group:8:-:-"])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /could not lift the archive mark of onebot:42:onebot-v11:private:-:-:7/)
 })
 
 void test("a deleted session is archived instead of detached", async () => {

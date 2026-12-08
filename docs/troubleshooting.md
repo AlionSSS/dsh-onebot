@@ -36,15 +36,18 @@ Select-String -Path "$env:LOCALAPPDATA\isla-memory\m6-live\logs\runtime-*.err.lo
 | `ingress <group N\|private N> msg=<id>` | 消息已进入适配器。没有这一行说明消息没到 DSH |
 | `dropped <chat> msg=<id>: <原因>` | 被规则拦下：聊天不在允许范围、发送者没有该命令的权限、重复 id、空消息体等 |
 | `open <session id>: listing the stored conversations` / `stored=<bool>` | 开始解析该聊天续哪个会话；`stored=true` 走 resume，`false` 走 create。`stored=false as <id>` 表示沿用此前重建出的派生 id |
-| `open <session id>: archive mark cleared` / `no stored conversation, the archive mark stays` | 只有存储里仍有该会话时才清归档标记；已删除的会话保留标记，避免空槽位重新出现 |
+| `open <session id>: archive mark cleared` / `no stored conversation, the archive mark is lifted once created` | 归档标记只在存储里仍有该会话时于打开前清除；已删除的会话先保留标记，避免空槽位重新出现，等 create 成功后再清（见下一行） |
+| `open <session id>: archive mark lifted for the new conversation` | 新建日志后清掉残留的归档标记。宿主对已归档 id 会在首个模型步骤前直接拒绝，标记不清就会一直沉默 |
 | `open <session id>: adopted the live agent of the stored conversation` / `a live agent outlived its deleted session; opening a new one` | 借用宿主已打开的同 id Agent 前，先确认存储仍拥有该会话 |
 | `open <session id>: resuming` / `creating` / `resumed` / `created` | 打开存储日志。停在 `creating` 而没有 `created`，就是 `agents.create` 失败 |
 | `open <session id>: recreating as <id>` / `<id> is still taken; trying the next rebuilt id` | 打开失败后的就地重建，必要时换 `~n` 派生 id |
 | `open <session id>: attaching to the workspace (recreated=<bool>)` / `attached=<bool>` | 重建后重新归组，`attached=false` 表示 cwd 没对上 |
 | `startup: <N> stored conversation(s), <M> workspace member(s)` | 启动自愈的输入规模。M 是宿主索引到的成员数，没有日志的槽位已被过滤在外 |
 | `startup: dropped <N> deleted row(s) from the workspace` | 启动时对「有槽位、无存储」的 OneBot 行做归档隐藏；只有索引仍返回该行时才会命中 |
+| `startup: lifted <N> stale archive mark(s)` | 启动时清掉「有存储、却仍带归档标记」的会话。这类标记是删除后重建遗留的，留着会让该会话永远被宿主的归档门拒绝 |
 | `control <session id>: dropped the deleted row from the workspace` | 删除会话后摘掉其工作区槽位 |
 | `turn <chat>: followup` / `agent idle` / `sending the reply` | 一个回合的三个阶段。停在 `followup` 之后的第一个缺口，就是断点 |
+| `turn <chat>: the host blocked the turn before its first model step ...` | 宿主在模型请求前就拒绝了本回合（会话被归档、或父会话被取消）。它会和「模型没输出」一样没有文本，但重发消息不会好
 | `turn <chat>: no assistant text, nothing to send` | 回合结束但没有模型文本。配合事件流看是模型没输出，还是 Agent 已停泊 |
 | `queued behind an unfinished turn: <session id>` | 上一条消息的回合还没结束，本条在排队 |
 | `message handling failed at <session id>: <stack>` | 队列任务抛出异常，附完整堆栈 |
@@ -80,13 +83,16 @@ node -e "const z=require('node:zlib'),fs=require('node:fs');const t=z.zstdDecomp
 | `approval/policy` | `ask` 表示工具调用要人工确认，聊天侧无人审批会挂住 |
 | `session/title` | 适配器写入的会话标题 |
 | `turn/start` / `step/start` / `step/end` | 回合与模型步。最后一条是 `step/start` 且没有后续，就是卡在这一次模型请求 |
+| `turn/end` 的 `reason` | 回合结束原因。`blocked` 表示宿主在首个模型步骤前就拒绝了本回合（归档门），整个回合没有任何模型请求 |
+| `agent/inbox/spliced` | 队列消息的进入与认领。`removedCount` 表示本轮取走了哪些消息；被拒绝的回合会把它丢弃 |
 | `assistant/message` | 模型文本或推理 |
 | `tool/call` / `tool/result` | 工具调用与结果 |
 | `request/header` / `request/context` | 该步使用的供应商、模型与上下文窗口 |
 
-常见三种断点：
+常见四种断点：
 
-- 只有 `turn/start`，没有 `step/start`：卡在回合启动前的上下文装配。
+- 只有 `turn/start`，没有 `step/start`，随后 `turn/end`：回合在模型请求前被拒。`reason.kind=blocked` 就是归档门（该会话 id 在 `global.archivedSessionIds` 里），插件日志应有 `the host blocked the turn before its first model step`。重发消息无效，必须清掉归档标记：重启后启动自愈会清，或手动移除该 id。
+- 只有 `turn/start`，没有 `step/start` 也没有 `turn/end`：卡在回合启动前的上下文装配。
 - 停在 `step/start`：模型请求没有返回（网络或服务端慢），对应插件日志停在 `turn ...: followup`。
 - 有 `assistant/message` 但没有插件日志 `sending the reply`：模型没产出文本。
 
@@ -129,13 +135,18 @@ onebot:<self_id>:onebot-v11:<group|private>:<group_id>:<临时会话目标>:<对
 同一段聊天删了再建，默认沿用这个 id。由此产生几条必须记住的语义：
 
 1. **删除 = 归档 + 删日志 + 摘槽位**：`archiveSession(id, { stopActivity: true })` 把 id 放进 `archivedSessionIds`，`dropStoredSession` 删掉存储目录，随后尽力 `detachSession(id)` 摘掉记账槽位。宿主不提供 detach 时槽位会留下，但没有日志的空槽位不会被渲染。
-2. **归档标记只给还存在的会话清**：存储里仍有该会话时才 `unarchiveSession(id)`，否则归档门会让 resume 一直不出声；会话已删则保留标记——清掉它会让那条空槽位重新出现在侧栏，与重建的新会话并排显示成两条同名记录。
+2. **归档标记必须与日志同生共死**：宿主对已归档 id 会在 `agent/pre-step` 阶段直接拒绝，回合以 `turn/end blocked` 结束，模型一次都不会被调用——症状就是「消息收到了却不回复」，而且会话里只有头部事件、看不到任何消息。所以三处必须配合：
+   - 打开已存在的会话之前先 `unarchiveSession(id)`；
+   - 删除后保留标记，等 `create` 成功、日志重新存在时再清（此时槽位指向的正是这条新会话，不会变成空行）；
+   - 启动时把「有存储、却仍带归档标记」的会话统一清一次（`startup: lifted <N> stale archive mark(s)`）。
+
+   任何一处漏掉，那段聊天都会永久沉默，而且重发消息、重置会话都不管用。
 3. **借用宿主已有 Agent 前先看存储**：`agents.get(id)` 命中不代表会话还在。删除只删存储，Agent 可能仍注册且已停泊，`followup` 会立即返回、不进入任何回合，表现为「消息收到了却不回复」。只有存储仍拥有该 id 时才 adopted。
 4. **id 被残留 Agent 占住时改用派生 id**：`create` 会以 `already exists` 失败。此时按 `key~1`、`key~2`… 重建（连同原 id 最多尝试 5 个候选）；解析会话 id 时剥离 `~n`，所以配置页与标题仍是同一个聊天，后续消息会 resume 那个派生会话，不会每轮分裂。
 5. **重建必须先 detach 再 attach**：宿主对「已记账」的 id 会跳过 cwd 校验，随后按 canonical cwd 把槽位剪掉，行就落入未分组。`attachSessionToWorkspace(..., { recreated: true })` 先 detach 就是为了这件事。
 6. **进程内状态是缓存，但重启不再是修复手段**：`sessions`、`sessionPromises`、cwd 索引都只在本进程有效；重建、派生 id 与启动清理都在进程内完成，重启只是恰好也清掉了残留 Agent。
 
-观察到「删了之后第一条消息无反应」时，按顺序核对：插件日志 `open` 停在哪一步、`resume/create failed` 给出的原因、是否出现 `a live agent outlived its deleted session`、`sessionIds` 里是否还留着没有日志的槽位。
+观察到「删了之后第一条消息无反应」时，按顺序核对：插件日志 `open` 停在哪一步、`resume/create failed` 给出的原因、是否出现 `a live agent outlived its deleted session`、`sessionIds` 里是否还留着没有日志的槽位；再看会话事件流有没有 `turn/end blocked`。最后一条命中，就是归档标记没清，重启一次即可由启动自愈修复。
 
 ## OneBot 侧
 
@@ -179,9 +190,15 @@ Invoke-RestMethod -Method Post -Uri ($base + "send_private_msg") `
   -Headers @{ Authorization = "Bearer " + $ep.accessToken } `
   -ContentType "application/json" `
   -Body (@{ user_id = 444066154; message = @(@{ type = "text"; data = @{ text = "诊断测试" } }) } | ConvertTo-Json -Depth 5)
+
+# 发一条测试群聊：@ 机器人并说话（groupMentionOnly 开着时，不 @ 不会触发回合）
+Invoke-RestMethod -Method Post -Uri ($base + "send_group_msg") `
+  -Headers @{ Authorization = "Bearer " + $ep.accessToken } `
+  -ContentType "application/json" `
+  -Body (@{ group_id = 960524757; message = @(@{ type = "at"; data = @{ qq = "2670210348" } }, @{ type = "text"; data = @{ text = " 诊断测试" } }) } | ConvertTo-Json -Depth 5)
 ```
 
-用 `send_private_msg` 触发一轮真实回合，是验证「删会话后能否重建并回复」最快的方式；它和用户手动发消息走同一条入站链路。
+用 `send_private_msg` 或 `send_group_msg` 触发一轮真实回合，是验证「删会话后能否重建并回复」最快的方式；它和用户手动发消息走同一条入站链路。群聊要带 `at` 段：群消息默认只在被 @、被回复或命中关键词时才进入回合，否则只会被记进上下文而不回复。
 
 ## 工具在聊天里出现
 

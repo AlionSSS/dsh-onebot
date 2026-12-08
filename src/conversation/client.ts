@@ -47,6 +47,7 @@ import {
   attachSessionToWorkspace,
   detachOrphanedSessions,
   ensureSessionWorkspace,
+  restoreArchivedSessions,
   sessionTitleOf,
   sessionWorkspaceDirectory,
   unarchiveSessionFromSidebar,
@@ -119,6 +120,7 @@ interface AssistantEvent {
     message?: {
       content?: readonly { type?: string; text?: string }[]
     }
+    reason?: { kind?: string }
   }
 }
 
@@ -141,6 +143,25 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
     if (text !== "") return text
   }
   return undefined
+}
+
+/**
+ * Whether the turn the loop just closed was rejected before its first model
+ * step. The host ends such a turn as `blocked`, which looks exactly like a model
+ * that answered nothing; naming the rejection keeps it out of that bucket.
+ */
+function blockedTurn(agent: AgentHandle["agent"], fromSeq: number): boolean {
+  const session = agent.session as
+    | { snapshotEvents?: (from?: number) => readonly AssistantEvent[] }
+    | undefined
+  const events = session?.snapshotEvents?.(fromSeq)
+  if (events === undefined) return false
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event.type !== "turn/end") continue
+    return event.data?.reason?.kind === "blocked"
+  }
+  return false
 }
 
 export class OneBotClient {
@@ -289,6 +310,13 @@ export class OneBotClient {
           workspace.sessionIds?.length ?? 0
         } workspace member(s)`
       )
+      // A stored conversation whose id is still archived (its deleted
+      // predecessor's mark) is silenced by the host's archived-session gate, so
+      // the store is what lifts it back before anything else runs.
+      const lifted = await restoreArchivedSessions(this.ctx, sessions, (message) =>
+        this.warnVisible(message)
+      )
+      if (lifted > 0) this.trace(`startup: lifted ${lifted} stale archive mark(s)`)
       const dropped = await detachOrphanedSessions(
         workspace,
         sessions,
@@ -893,9 +921,10 @@ export class OneBotClient {
     }
     // An archived conversation is rejected by the host's archived-session gate
     // before any model step, so a message that continues a stored conversation
-    // must restore it first. A deleted conversation is left archived on purpose:
-    // its row has no stored log left, and lifting the mark is what makes the
-    // sidebar show the deleted row again beside the rebuilt one.
+    // must restore it first. A delete leaves the id archived while its log is
+    // gone; that mark may not be lifted before a log exists again, because it
+    // would show the deleted row as a headless slot. The create below reuses
+    // the same id, so the lift happens right after it succeeds.
     if (exists) {
       try {
         await unarchiveSessionFromSidebar(this.ctx, sessionId)
@@ -906,7 +935,7 @@ export class OneBotClient {
         )
       }
     } else {
-      this.trace(`open ${key}: no stored conversation, the archive mark stays`)
+      this.trace(`open ${key}: no stored conversation, the archive mark is lifted once created`)
     }
     // Opening the stored log can fail even though the host still lists the id:
     // a delete removes the file first and the archive mark later, so a resume
@@ -965,6 +994,23 @@ export class OneBotClient {
     if (this.stopped) {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
+    }
+    // The log exists under `sessionId` now, so its archive mark can only hide
+    // this very conversation. Leaving it would silence the chat for good: the
+    // host's archived-session gate rejects the pre-step of an archived id, so
+    // every following turn ends as `blocked` before the model runs. A rebuilt
+    // `~n` id is lifted the same way; its own create already cleared it.
+    if (recreated) {
+      try {
+        await unarchiveSessionFromSidebar(this.ctx, sessionId)
+        this.trace(`open ${key}: archive mark lifted for the new conversation`)
+      } catch (error) {
+        this.warnVisible(
+          `onebot: failed to lift the archive mark of ${sessionId}: ${
+            error instanceof Error ? error.message : String(error)
+          }; every turn stays blocked until the session is restored`
+        )
+      }
     }
     const entry: SessionEntry = { handle, ...(setupScope === undefined ? {} : { scope: setupScope }) }
     this.sessions.set(key, entry)
@@ -1268,7 +1314,13 @@ export class OneBotClient {
     // A turn that produced no text is not a reply: hooks must not turn silence
     // into an unsolicited message.
     if (fallback === undefined) {
-      this.trace(`turn ${describeChat(event)}: no assistant text, nothing to send`)
+      // A rejected pre-step and a silent model both leave no text behind; only
+      // the former is worth an administrator's attention, so it is named.
+      if (blockedTurn(agent, fromSeq))
+        this.warnVisible(
+          `turn ${describeChat(event)}: the host blocked the turn before its first model step (the session is archived or its parent was cancelled); nothing will be answered until that is cleared`
+        )
+      else this.trace(`turn ${describeChat(event)}: no assistant text, nothing to send`)
       return
     }
     this.trace(`turn ${describeChat(event)}: sending the reply`)

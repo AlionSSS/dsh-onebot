@@ -26,6 +26,8 @@ export interface SessionWorkspace {
 
 /** The host's `workspaceRegistry` service; absent on hosts without a workspace UI. */
 export interface SessionWorkspaceRegistry {
+  /** Registry-global archive set: sessions hidden from every grouping surface. */
+  readonly archivedSessionIds?: readonly string[]
   /** Create or reuse the workspace owning an existing directory. */
   create(path: string, title?: string): Promise<SessionWorkspace>
   /** Hide one live or stored session from every workspace grouping surface. */
@@ -204,6 +206,61 @@ export async function detachOrphanedSessions(
     }
   }
   return dropped
+}
+
+/**
+ * Lift archive marks a deleted predecessor left on a conversation that exists.
+ *
+ * A delete archives the id and removes its log, so the mark is right then: it
+ * hides a row with nothing behind it. When a later message recreates the log
+ * under that same id, the mark outlives its reason and turns into silence — the
+ * host's archived-session gate rejects the pre-step of an archived id, so every
+ * turn ends as `blocked` before the model runs. Storage is the proof that the
+ * row is a live conversation again, and the start of a process is when the
+ * store is authoritative, so that is where the mark is reconciled.
+ *
+ * @param ctx - Host context carrying the workspace registry.
+ * @param sessions - Stored session headers that exist.
+ * @param warn - Sink for a mark that could not be lifted.
+ * @returns Number of marks lifted.
+ */
+export async function restoreArchivedSessions(
+  ctx: Context,
+  sessions: readonly StoredConversation[],
+  warn: (message: string) => void
+): Promise<number> {
+  const registry = ctx.get("workspaceRegistry")
+  if (registry === undefined) return 0
+  // The archive set lives behind the registry's loaded state; a read that fails
+  // must not take the rest of the startup regrouping with it.
+  let archived: readonly string[] | undefined
+  try {
+    archived = registry.archivedSessionIds
+  } catch (error) {
+    warn(
+      `onebot: could not read the archive set: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
+    return 0
+  }
+  if (archived === undefined) return 0
+  const marks = new Set<string>(archived)
+  let lifted = 0
+  for (const session of sessions) {
+    if (!session.id.startsWith(sessionPrefix) || !marks.has(session.id)) continue
+    try {
+      await registry.unarchiveSession(session.id)
+      lifted += 1
+    } catch (error) {
+      warn(
+        `onebot: could not lift the archive mark of ${session.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+  }
+  return lifted
 }
 
 async function canonicalDirectory(path: string): Promise<string | undefined> {
