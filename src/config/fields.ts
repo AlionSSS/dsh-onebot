@@ -439,5 +439,3 @@ type SpecValue<S> = S extends { readonly type: "number" }
  * a spec without copy fails the locale check.
  */
 export type OneBotConfig = { [S in Specs as S["key"]]: SpecValue<S> }
-export type OneBotEditableConfig = OneBotConfig
-export type OneBotConfigPatch = Partial<OneBotConfig>

@@ -144,7 +144,7 @@ export function OneBotPanelPage(props: {
 }
 
 /** The OneBot settings section: live status on top, five editable groups below. */
-export function OneBotSettingsPage(props: {
+function OneBotSettingsPage(props: {
   t: any
   settings: SettingsController
   translate?: (namespace: string, key: string) => string | undefined

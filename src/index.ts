@@ -20,12 +20,7 @@ export const inject = [
 export { Config, CONNECTION_FIELDS }
 export { FIELD_SPECS, COMMAND_ROLES, defaultSegmentedReplyPattern } from "./config/fields"
 export type { CommandRole } from "./config/fields"
-export type {
-  OneBotReplyMode,
-  OneBotConfig,
-  OneBotConfigPatch,
-  OneBotEditableConfig
-} from "./config/fields"
+export type { OneBotReplyMode, OneBotConfig } from "./config/fields"
 export type {
   OneBotConnectionState,
   OneBotId,

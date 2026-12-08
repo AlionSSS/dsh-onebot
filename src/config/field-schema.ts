@@ -13,8 +13,6 @@ export {
   type GroupSpec,
   type OneBotReplyMode,
   type OneBotConfig,
-  type OneBotConfigPatch,
-  type OneBotEditableConfig,
   type OneBotTransportMode,
   type TransportMode
 } from './fields'

@@ -305,18 +305,6 @@ export const styles = {
     color: 'var(--dsw-alias-label-tertiary)',
     cursor: 'pointer'
   } as const,
-  select: {
-    appearance: 'none',
-    minWidth: 160,
-    padding: '7px 12px',
-    border,
-    borderRadius: 8,
-    background: 'var(--dsw-alias-bg-layer-2)',
-    color: 'var(--dsw-alias-label-primary)',
-    font: 'inherit',
-    fontSize: 13,
-    cursor: 'pointer'
-  } as const,
   truncate: {
     display: 'inline-block',
     maxWidth: 200,

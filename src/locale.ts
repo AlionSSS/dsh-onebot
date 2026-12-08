@@ -422,5 +422,3 @@ export const en: Record<keyof typeof zh, string> = {
   unknown: '—',
   contextValue: '{groups} groups / {messages} messages'
 }
-
-export type SettingsLocaleKey = keyof typeof zh

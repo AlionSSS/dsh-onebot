@@ -12,7 +12,7 @@
 - **模型分流**：可为单个机器人固定 DSH 供应商与模型，留空则跟随 DSH 默认。
 - **图片处理**：入站图片做 SSRF 防护，保存为 durable ref，并生成可直接打开的本地副本。
 - **回复控制**：私聊/群开关、用户与群黑白名单、@ 与引用唤醒。
-- **设置页**：连接状态、分组配置、模型下拉与会话管理都在「设置 → OneBot」完成。
+- **设置面板**：连接状态、分组配置、模型下拉与会话管理都在侧边栏的「OneBot」面板中完成。
 - **可扩展**：提供 `onebot/reply` 瀑布钩子、`onebotObserver` 与 `onebotInteraction` 三个同进程接口。
 
 ## 安装
@@ -27,7 +27,7 @@
 https://github.com/AlionSSS/dsh-onebot
 ```
 
-按提示完成安装，然后打开「设置 → OneBot」继续配置。
+按提示完成安装，然后点侧边栏的「OneBot」继续配置。
 
 ### 方式二：命令行
 
@@ -39,13 +39,13 @@ dsh plugin --profile web add dsh-onebot
 
 ## 快速开始
 
-安装并启用插件后，直接打开 DSH 的「设置 → OneBot」，在页面里完成配置，不需要手工编辑配置文件：
+安装并启用插件后，直接点侧边栏的「OneBot」打开面板，在页面里完成配置，不需要手工编辑配置文件：
 
 1. 在「连接」组选择连接模式。正向 WebSocket 填写 OneBot 实现的 WebSocket 地址（默认 `ws://127.0.0.1:3001`），需要鉴权时填写出站令牌；反向 WebSocket 则填写监听地址、端口与路径。
 2. 保存后，顶部状态会显示「已连接」，并列出机器人账号、活跃会话与插件版本。
-3. 继续在「机器人设置 / 回复行为 / 回复控制 / 高级」中按需调整，其余字段见[配置参考](docs/configuration.md)。
+3. 继续在「机器人设置 / 工具 / 回复行为 / 回复控制 / 高级」中按需调整，其余字段见[配置参考](docs/configuration.md)。
 
-![DSH 中的 OneBot 设置页](docs/images/onebot-settings.png)
+![DSH 侧边栏中的 OneBot 面板](docs/images/onebot-settings.png)
 
 ## 文档
 
