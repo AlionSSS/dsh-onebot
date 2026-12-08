@@ -481,6 +481,39 @@ await test("DSH settings update reconnects transport and an existing session res
     }
   })
 
+  await t.test("mentionReplies mentions the sender in group replies", async () => {
+    await ctx.settings.update("custom-onebot", { mentionReplies: true })
+    try {
+      const frame = new Promise((resolve) =>
+        newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+      )
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 7,
+        message_id: 810,
+        time: 31,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " 在吗" } }
+        ]
+      })
+      const request = await frame
+      assert.deepEqual(request.params.message, [
+        { type: "reply", data: { id: "810" } },
+        { type: "at", data: { qq: "7" } },
+        { type: "text", data: { text: " " } },
+        { type: "text", data: { text: "received" } }
+      ])
+      reply(request, ok(810))
+    } finally {
+      await ctx.settings.update("custom-onebot", { mentionReplies: false })
+    }
+  })
+
   await t.test("an unaddressed group message reaches the next member's turn", async () => {
     const before = followups
     const sent = once(newSocket, "message")

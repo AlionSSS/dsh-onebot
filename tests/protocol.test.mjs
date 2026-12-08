@@ -164,6 +164,26 @@ await test("quoteReplies controls only group reply segments", () => {
   ])
 })
 
+await test("mentions become at segments only in groups, after the quote", () => {
+  const groupEvent = group("hi")
+  assert.deepEqual(replySegments(groupEvent, { text: "ok", images: [], mentions: ["7"] }, true), [
+    { type: "reply", data: { id: "1" } },
+    { type: "at", data: { qq: "7" } },
+    { type: "text", data: { text: " " } },
+    { type: "text", data: { text: "ok" } }
+  ])
+  // The bot itself, `all` and non-numeric ids are not mentionable.
+  assert.deepEqual(
+    replySegments(groupEvent, { text: "ok", images: [], mentions: ["42", "all", "id"] }, false),
+    [{ type: "text", data: { text: "ok" } }]
+  )
+  // Private chats have nobody else to address.
+  assert.deepEqual(
+    replySegments(privateChat("hi"), { text: "ok", images: [], mentions: ["7"] }, true),
+    [{ type: "text", data: { text: "ok" } }]
+  )
+})
+
 await test("private and group allowlists are still enforced", () => {
   const denied = { ...base, userAccessMode: "allowlist", userIds: ["8"] }
   assert.equal(replyTriggered(privateChat("hello"), denied), false)

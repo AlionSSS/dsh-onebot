@@ -16,6 +16,8 @@ import type {
 
 /** Reply hooks add at most this many images: one message should stay readable. */
 const replyMaxImages = 4
+/** Reply hooks add at most this many mentions: one message should stay readable. */
+const replyMaxMentions = 5
 
 export interface ReplyPipelineDeps {
   /** Send one OneBot API action; `undefined` means it was abandoned before going out. */
@@ -32,13 +34,26 @@ export interface ReplyPipelineDeps {
 }
 
 /**
+ * QQ numbers from a draft. Only digit ids survive: `all` would wake the whole
+ * group, and a malformed id would make OneBot reject the whole message.
+ */
+function mentionIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const ids = raw
+    .filter((id): id is string | number => typeof id === "string" || typeof id === "number")
+    .map((id) => String(id).trim())
+    .filter((id) => /^\d+$/.test(id))
+  return [...new Set(ids)].slice(0, replyMaxMentions)
+}
+
+/**
  * Normalize what the hooks left in the draft. A blank text, duplicate or blank
  * image sources and images past the cap are dropped; `undefined` means the
  * hooks removed the whole reply and nothing is sent.
  */
 function normalizedReply(
   draft: OneBotReplyDraft
-): { text?: string; images: string[] } | undefined {
+): { text?: string; images: string[]; mentions: string[] } | undefined {
   const text = typeof draft.text === "string" ? draft.text.trim() : ""
   const images = [
     ...new Set(
@@ -49,7 +64,7 @@ function normalizedReply(
     )
   ].slice(0, replyMaxImages)
   if (text === "" && images.length === 0) return undefined
-  return { ...(text === "" ? {} : { text }), images }
+  return { ...(text === "" ? {} : { text }), images, mentions: mentionIds(draft.mentions) }
 }
 
 export class ReplyPipeline {
@@ -74,16 +89,24 @@ export class ReplyPipeline {
    * configured and sent part by part with a randomized pause in between.
    */
   async deliver(event: OneBotMessageEvent, text: string, turn?: OneBotTurn): Promise<void> {
+    const config = this.deps.source()
+    // Mentioning the sender mirrors quoting: group replies only, seedable by the
+    // hook below, and private chats already identify the addressee.
+    const mentions =
+      config.mentionReplies && event.message_type === "group" && isId(event.user_id)
+        ? [String(event.user_id)]
+        : []
     const draft: OneBotReplyDraft = {
       text,
       images: [],
-      quote: this.deps.source().quoteReplies
+      mentions,
+      quote: config.quoteReplies
     }
     await this.deps.rewrite(draft, event)
     const reply = normalizedReply(draft)
     if (reply === undefined) return
     const parts =
-      reply.text === undefined ? undefined : segmentedReplyParts(reply.text, this.deps.source())
+      reply.text === undefined ? undefined : segmentedReplyParts(reply.text, config)
     if (parts === undefined) {
       await this.send(event, replySegments(event, reply, draft.quote === true), true, turn)
       return
@@ -95,8 +118,12 @@ export class ReplyPipeline {
         event,
         replySegments(
           event,
-          { text: part, images: last ? reply.images : [] },
-          // Only the first part quotes the message being answered.
+          {
+            text: part,
+            images: last ? reply.images : [],
+            mentions: index === 0 ? reply.mentions : []
+          },
+          // Only the first part quotes and mentions: later parts continue the reply.
           index === 0 && draft.quote === true
         ),
         true,

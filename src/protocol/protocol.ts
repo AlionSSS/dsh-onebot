@@ -352,13 +352,24 @@ export function replyTriggered(
 
 export function replySegments(
   event: OneBotMessageEvent,
-  reply: { text?: string; images: readonly string[] },
+  reply: { text?: string; images: readonly string[]; mentions?: readonly string[] },
   quoteReplies: boolean
 ): OneBotSegment[] {
   const segments: OneBotSegment[] = []
   // Private replies never quote: the private chat already identifies the addressee.
   if (quoteReplies && event.message_type === 'group' && event.message_id !== undefined)
     segments.push({ type: 'reply', data: { id: String(event.message_id) } })
+  // A mention only makes sense in a group; on the wire it must name a QQ number.
+  if (event.message_type === 'group') {
+    const selfId = String(event.self_id)
+    for (const mention of reply.mentions ?? []) {
+      const qq = String(mention)
+      if (!/^\d+$/.test(qq) || qq === selfId) continue
+      segments.push({ type: 'at', data: { qq } })
+      // QQ joins the text to the mention pill unless a space separates them.
+      segments.push({ type: 'text', data: { text: ' ' } })
+    }
+  }
   if (reply.text !== undefined && reply.text !== '')
     segments.push({ type: 'text', data: { text: reply.text } })
   for (const image of reply.images) segments.push({ type: 'image', data: { file: image } })

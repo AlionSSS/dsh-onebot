@@ -245,6 +245,13 @@ export const FIELD_SPECS = [
     default: true
   },
   {
+    key: "mentionReplies",
+    type: "boolean",
+    kind: "boolean",
+    group: "reply",
+    default: false
+  },
+  {
     key: "groupContextEnabled",
     type: "boolean",
     kind: "boolean",

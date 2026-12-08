@@ -74,6 +74,7 @@
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `quoteReplies` | `true` | 群聊回复是否引用入站消息；私聊始终不引用 |
+| `mentionReplies` | `false` | 群聊回复是否 @ 触发它的成员；私聊始终不 @，`all` 与机器人自己不会被 @ |
 | `groupContextEnabled` | `true` | 未被叫到的群聊消息是否作为前文带入下一次群聊回复 |
 | `commandPrefix` | 空 | 可选前缀；出现时从 prompt 移除 |
 | `segmentedReply` | `false` | 把最终回复拆成多条消息依次发送 |
@@ -146,6 +147,7 @@
     respondToPrivate: true
     respondToGroup: true
     quoteReplies: true
+    mentionReplies: false
     groupMentionOnly: true
     groupContextEnabled: true
     imageHosts: []
