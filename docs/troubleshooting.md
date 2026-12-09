@@ -46,6 +46,7 @@ Select-String -Path "$env:LOCALAPPDATA\isla-memory\m6-live\logs\runtime-*.err.lo
 | `startup: dropped <N> deleted row(s) from the workspace` | 启动时对「有槽位、无存储」的 OneBot 行做归档隐藏；只有索引仍返回该行时才会命中 |
 | `startup: lifted <N> stale archive mark(s)` | 启动时清掉「有存储、却仍带归档标记」的会话。这类标记是删除后重建遗留的，留着会让该会话永远被宿主的归档门拒绝 |
 | `control <session id>: dropped the deleted row from the workspace` | 删除会话后摘掉其工作区槽位 |
+| `failed to recreate the empty session <id> after reset: <error>` / `control <id>: hid the row left without a stored log` | 重置删掉日志后没能重建同 id 的空会话（宿主网页端仍开着该会话时会持有写租约），于是把失去存储的旧行归档隐藏，下一条消息在规范 id 上开新会话 |
 | `turn <chat>: followup` / `agent idle` / `sending the reply` | 一个回合的三个阶段。停在 `followup` 之后的第一个缺口，就是断点 |
 | `turn <chat>: the host blocked the turn before its first model step ...` | 宿主在模型请求前就拒绝了本回合（会话被归档、或父会话被取消）。它会和「模型没输出」一样没有文本，但重发消息不会好
 | `turn <chat>: no assistant text, nothing to send` | 回合结束但没有模型文本。配合事件流看是模型没输出，还是 Agent 已停泊 |
@@ -145,6 +146,7 @@ onebot:<self_id>:onebot-v11:<group|private>:<group_id>:<临时会话目标>:<对
 4. **id 被残留 Agent 占住时改用派生 id**：`create` 会以 `already exists` 失败。此时按 `key~1`、`key~2`… 重建（连同原 id 最多尝试 5 个候选）；解析会话 id 时剥离 `~n`，所以配置页与标题仍是同一个聊天，后续消息会 resume 那个派生会话，不会每轮分裂。
 5. **重建必须先 detach 再 attach**：宿主对「已记账」的 id 会跳过 cwd 校验，随后按 canonical cwd 把槽位剪掉，行就落入未分组。`attachSessionToWorkspace(..., { recreated: true })` 先 detach 就是为了这件事。
 6. **进程内状态是缓存，但重启不再是修复手段**：`sessions`、`sessionPromises`、cwd 索引都只在本进程有效；重建、派生 id 与启动清理都在进程内完成，重启只是恰好也清掉了残留 Agent。
+7. **重置 = 删日志 + 重建同 id 的空会话**：重建要拿到该 id 的写租约；宿主网页端还开着这个会话时，适配器只是借用它的 Agent，Agent 不会随重置销毁、租约也不释放，重建因此失败。插件此时改为归档隐藏这个已无存储的旧行（必要时摘掉槽位），下一条消息在规范 id 上开一个全新会话，侧栏不会再出现同一聊天两行。
 
 观察到「删了之后第一条消息无反应」时，按顺序核对：插件日志 `open` 停在哪一步、`resume/create failed` 给出的原因、是否出现 `a live agent outlived its deleted session`、`sessionIds` 里是否还留着没有日志的槽位；再看会话事件流有没有 `turn/end blocked`。最后一条命中，就是归档标记没清，重启一次即可由启动自愈修复。
 

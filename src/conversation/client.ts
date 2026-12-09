@@ -711,15 +711,31 @@ export class OneBotClient {
     }
     // The empty successor makes reset visibly "clear but keep this conversation":
     // the row survives with zero messages and the next message resumes the same id.
-    if (action === "reset" && snapshot !== undefined)
-      await this.materializeEmptySession(snapshot.header)
+    // Without one the id is gone, so its row must go too; otherwise the live
+    // Agent that kept the id shows up beside the conversation the next message
+    // opens under the canonical id.
+    if (action === "reset") {
+      const recreated =
+        snapshot !== undefined && (await this.materializeEmptySession(snapshot.header))
+      if (!recreated) await this.hideDroppedSession(key)
+    }
     return dropped
   }
 
-  /** Recreate an empty stored session from a header captured before deletion. */
-  private async materializeEmptySession(header: SessionHeader): Promise<void> {
+  /**
+   * Recreate an empty stored session from a header captured before deletion.
+   *
+   * Fails while a write handle still owns the session: materializing claims the
+   * directory's write lease, and an Agent the web UI opened - one this adapter
+   * borrowed instead of creating - keeps that lease until the host closes it.
+   * The caller hides the row in that case; the failure is reported so the
+   * reason is not left in the host's in-memory logger only.
+   *
+   * @returns True when the successor exists in the store afterwards.
+   */
+  private async materializeEmptySession(header: SessionHeader): Promise<boolean> {
     const persistence = this.ctx.get("sessionPersistence")
-    if (persistence === undefined || header.isSeeded) return
+    if (persistence === undefined || header.isSeeded) return false
     try {
       const handle = await persistence.create(header)
       try {
@@ -727,8 +743,43 @@ export class OneBotClient {
       } finally {
         await handle.close()
       }
-    } catch {
-      this.ctx.logger.warn("onebot: failed to recreate the empty session after reset")
+      return true
+    } catch (error) {
+      this.warnVisible(
+        `onebot: failed to recreate the empty session ${header.id} after reset: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+      return false
+    }
+  }
+
+  /**
+   * Hide a conversation whose stored log is gone, together with its workspace
+   * slot. A row kept alive by an Agent the host still owns is drawn from that
+   * live session, so archiving is what removes it from the sidebar, and the
+   * slot is dropped so the archive mark is not needed to keep it hidden.
+   */
+  private async hideDroppedSession(key: string): Promise<void> {
+    try {
+      await archiveSessionFromSidebar(this.ctx, key)
+      this.trace(`control ${key}: hid the row left without a stored log`)
+    } catch (error) {
+      this.warnVisible(
+        `onebot: failed to hide ${key} after the reset: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+    try {
+      const workspace = await ensureSessionWorkspace(this.ctx)
+      await workspace?.detachSession?.(key)
+    } catch (error) {
+      this.warnVisible(
+        `onebot: failed to drop ${key} from the workspace after the reset: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
     }
   }
 
