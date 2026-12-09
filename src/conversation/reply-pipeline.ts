@@ -4,7 +4,7 @@
  * the pause between parts, the send call and the confirmed-send receipt.
  */
 
-import { isId, replySegments, segmentedReplyParts, type OneBotMessageEvent } from "../protocol/protocol"
+import { isId, mentionIdOf, replySegments, segmentedReplyParts, type OneBotMessageEvent } from "../protocol/protocol"
 import type { OneBotActionResult } from "../protocol/transport"
 import type { OneBotConfig } from "../config/fields"
 import type {
@@ -34,16 +34,29 @@ export interface ReplyPipelineDeps {
 }
 
 /**
- * QQ numbers from a draft. Only digit ids survive: `all` would wake the whole
- * group, and a malformed id would make OneBot reject the whole message.
+ * Member ids from a draft. `all` would wake the whole group, and a malformed id
+ * would make OneBot reject the message, so only tokens the protocol accepts stay.
  */
 function mentionIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
-  const ids = raw
-    .filter((id): id is string | number => typeof id === "string" || typeof id === "number")
-    .map((id) => String(id).trim())
-    .filter((id) => /^\d+$/.test(id))
+  const ids = raw.map((id) => mentionIdOf(id)).filter((id): id is string => id !== undefined)
   return [...new Set(ids)].slice(0, replyMaxMentions)
+}
+
+/**
+ * Split `[at:ID]` markers out of a model draft. Every marker is removed so the
+ * markup never reaches the chat; only ids the protocol accepts become mentions.
+ * This is a format check only: whether the account exists or belongs to the
+ * group is left to OneBot.
+ */
+function extractMentions(text: string): { text: string; ids: string[] } {
+  const ids: string[] = []
+  const stripped = text.replace(/\[at:([^\]\n]*)\]/g, (_, raw: string) => {
+    const id = mentionIdOf(raw)
+    if (id !== undefined) ids.push(id)
+    return ""
+  })
+  return { text: stripped.replace(/[ \t]{2,}/g, " "), ids }
 }
 
 /**
@@ -103,6 +116,19 @@ export class ReplyPipeline {
       quote: config.quoteReplies
     }
     await this.deps.rewrite(draft, event)
+    // Markers are parsed after the hooks: a host plugin may append or rewrite
+    // the text, and the conversion is the last step before normalization. Only
+    // group replies carry mentions; a private reply keeps its text untouched.
+    // The markup is stripped even when the switch is off, so it never reaches chat.
+    if (event.message_type === "group" && typeof draft.text === "string") {
+      const parsed = extractMentions(draft.text)
+      draft.text = parsed.text
+      if (config.modelMentions && parsed.ids.length > 0)
+        draft.mentions = [
+          ...(Array.isArray(draft.mentions) ? draft.mentions : []),
+          ...parsed.ids
+        ]
+    }
     const reply = normalizedReply(draft)
     if (reply === undefined) return
     const parts =

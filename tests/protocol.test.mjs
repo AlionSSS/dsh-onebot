@@ -172,10 +172,19 @@ await test("mentions become at segments only in groups, after the quote", () => 
     { type: "text", data: { text: " " } },
     { type: "text", data: { text: "ok" } }
   ])
-  // The bot itself, `all` and non-numeric ids are not mentionable.
+  // Any non-empty id the implementation accepts is sent; `all`, the bot itself,
+  // blanks and ids with whitespace are not.
   assert.deepEqual(
-    replySegments(groupEvent, { text: "ok", images: [], mentions: ["42", "all", "id"] }, false),
-    [{ type: "text", data: { text: "ok" } }]
+    replySegments(
+      groupEvent,
+      { text: "ok", images: [], mentions: ["user-9", "42", "all", "", "bad id"] },
+      false
+    ),
+    [
+      { type: "at", data: { qq: "user-9" } },
+      { type: "text", data: { text: " " } },
+      { type: "text", data: { text: "ok" } }
+    ]
   )
   // Private chats have nobody else to address.
   assert.deepEqual(

@@ -350,6 +350,19 @@ export function replyTriggered(
     (config.commandPrefix !== '' && messageText(event).startsWith(config.commandPrefix))
 }
 
+/**
+ * The payload an `at` segment carries. Implementations disagree on the id shape,
+ * so any non-empty token without whitespace or control characters is accepted;
+ * `all` is reserved for whole-group mentions and rejected here.
+ */
+export function mentionIdOf(value: unknown): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined
+  const id = String(value).trim()
+  if (id === '' || id === 'all' || id.length > 256 || !/^[^\s\p{Cc}]+$/u.test(id))
+    return undefined
+  return id
+}
+
 export function replySegments(
   event: OneBotMessageEvent,
   reply: { text?: string; images: readonly string[]; mentions?: readonly string[] },
@@ -359,14 +372,15 @@ export function replySegments(
   // Private replies never quote: the private chat already identifies the addressee.
   if (quoteReplies && event.message_type === 'group' && event.message_id !== undefined)
     segments.push({ type: 'reply', data: { id: String(event.message_id) } })
-  // A mention only makes sense in a group; on the wire it must name a QQ number.
+  // A mention only makes sense in a group; the id is whatever the OneBot
+  // implementation uses for a member.
   if (event.message_type === 'group') {
     const selfId = String(event.self_id)
     for (const mention of reply.mentions ?? []) {
-      const qq = String(mention)
-      if (!/^\d+$/.test(qq) || qq === selfId) continue
+      const qq = mentionIdOf(mention)
+      if (qq === undefined || qq === selfId) continue
       segments.push({ type: 'at', data: { qq } })
-      // QQ joins the text to the mention pill unless a space separates them.
+      // The text needs a gap after the mention pill to stay readable.
       segments.push({ type: 'text', data: { text: ' ' } })
     }
   }

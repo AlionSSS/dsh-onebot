@@ -12,7 +12,7 @@ dsh-onebot 提供三个同进程扩展点，宿主插件可按需接入。它们
 
 ## onebot/reply 瀑布钩子
 
-回复发出前会经过 `onebot/reply` 瀑布钩子。宿主插件拿到这一轮的 `draft`，改 `draft.text`、往 `draft.images` 里加图片地址、往 `draft.mentions` 里加 QQ 号、或把 `draft.quote` 关掉，再调 `next()` 交给后面的监听者。
+回复发出前会经过 `onebot/reply` 瀑布钩子。宿主插件拿到这一轮的 `draft`，改 `draft.text`、往 `draft.images` 里加图片地址、往 `draft.mentions` 里加用户 ID、或把 `draft.quote` 关掉，再调 `next()` 交给后面的监听者。
 
 ```ts
 ctx.on('onebot/reply', (draft, event, next) => {
@@ -23,7 +23,7 @@ ctx.on('onebot/reply', (draft, event, next) => {
 })
 ```
 
-多个插件按注册顺序叠加；钩子抛错只记日志，回复照常发出。没有最终文本的轮次不会触发钩子，所以插件不能凭空发消息。图片最多 4 张，空白文本与重复地址会被丢弃；@ 最多 5 个，只保留数字 QQ 号，`all` 与机器人自己被丢弃，私聊回复不发送 @ 段。分段回复只有第一段带引用和 @。
+多个插件按注册顺序叠加；钩子抛错只记日志，回复照常发出。没有最终文本的轮次不会触发钩子，所以插件不能凭空发消息。图片最多 4 张，空白文本与重复地址会被丢弃；@ 最多 5 个，只保留非空且无空白的用户 ID，`all` 与机器人自己被丢弃，私聊回复不发送 @ 段。分段回复只有第一段带引用和 @。钩子执行完后，群聊正文里的 `[at:ID]` 会按 `modelMentions` 统一转成 mention，并从文本移除；私聊不解析。
 
 ## onebotObserver
 

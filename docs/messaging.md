@@ -65,8 +65,9 @@
 回复默认使用本轮最终 assistant 文本，且仅在 Agent 本轮 idle 后向当前来源发送一次。插件不暴露任意 OneBot action，也不会转发 agent loop 的中间助手文本。
 
 - 群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。
-- `mentionReplies` 开启后，群聊回复会在引用段之后、正文之前 @ 触发它的成员；私聊始终不 @。只发送数字 QQ 号，`all` 与机器人自己会被丢弃。
-- 宿主插件可通过 `onebot/reply` 钩子改写文本、追加图片、增减 `draft.mentions` 或调整引用。
+- `mentionReplies` 开启后，群聊回复会在引用段之后、正文之前 @ 触发它的成员；私聊始终不 @。@ 段的 ID 由 OneBot 实现决定，`all`、空值与机器人自己会被丢弃。
+- `modelMentions` 开启后（默认开启），群聊正文里的 `[at:用户ID]` 会被转成真正的 @，标记本身从正文移除；关闭后标记仍会被移除，但不会产生 @。私聊不解析，标记保持原样。这里只做格式校验（非空 ID、无空白或控制字符、最多 5 个、拒绝 `all` 和机器人自己），不校验账号是否存在或是否在群。
+- 宿主插件可通过 `onebot/reply` 钩子改写文本、追加图片、增减 `draft.mentions` 或调整引用；`[at:ID]` 在钩子执行完后统一解析。
 - 开启 `segmentedReply` 后，最终文本按 `segmentedReplyPattern` 拆分为多条消息。默认按句号、问号、感叹号、波浪号、省略号分段；只有字数小于 `segmentedReplyMaxChars` 的回复才分段。
 - 引用与 @ 只出现在第一段；相邻两段之间随机等待 `segmentedReplyMinInterval`–`segmentedReplyMaxInterval` 毫秒；等待期间轮次被作废会立即停止后续分段。
 - 图片跟随最后一段发出；会话管理命令的回复不分段。

@@ -53,8 +53,9 @@ export interface OneBotReplyDraft {
   /** Image sources appended after the text; each becomes an OneBot image segment. */
   images: string[]
   /**
-   * QQ numbers to @ before the text; group replies only, private replies never mention.
-   * Only digit ids are sent, `all` is rejected, and at most five are kept.
+   * Member ids to @ before the text; group replies only, private replies never mention.
+   * Any non-empty id the OneBot implementation accepts is sent, `all` is rejected,
+   * and at most five are kept.
    */
   mentions: string[]
   /** Quote the inbound message; group replies only, private replies never quote. */

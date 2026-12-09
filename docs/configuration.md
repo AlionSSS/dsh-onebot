@@ -75,6 +75,7 @@
 | --- | --- | --- |
 | `quoteReplies` | `true` | 群聊回复是否引用入站消息；私聊始终不引用 |
 | `mentionReplies` | `false` | 群聊回复是否 @ 触发它的成员；私聊始终不 @，`all` 与机器人自己不会被 @ |
+| `modelMentions` | `true` | 群聊回复是否允许模型写 `[at:用户ID]` 自主 @ 人；只校验格式，不校验对方是否在群；私聊不解析也不发送 @ |
 | `groupContextEnabled` | `true` | 未被叫到的群聊消息是否作为前文带入下一次群聊回复 |
 | `commandPrefix` | 空 | 可选前缀；出现时从 prompt 移除 |
 | `segmentedReply` | `false` | 把最终回复拆成多条消息依次发送 |
@@ -148,6 +149,7 @@
     respondToGroup: true
     quoteReplies: true
     mentionReplies: false
+    modelMentions: true
     groupMentionOnly: true
     groupContextEnabled: true
     imageHosts: []

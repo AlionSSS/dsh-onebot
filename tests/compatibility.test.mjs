@@ -514,6 +514,56 @@ await test("DSH settings update reconnects transport and an existing session res
     }
   })
 
+  await t.test("the model may choose mentions with [at:ID] markers", async () => {
+    const turn = async (messageId, expected) => {
+      const frame = new Promise((resolve) =>
+        newSocket.once("message", (raw) => resolve(JSON.parse(raw.toString())))
+      )
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 7,
+        message_id: messageId,
+        time: 32,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " 在吗" } }
+        ]
+      })
+      const request = await frame
+      assert.deepEqual(request.params.message, expected)
+      reply(request, ok(messageId))
+    }
+    replyText = "好 [at:user-10001] 你看"
+    try {
+      await turn(811, [
+        { type: "reply", data: { id: "811" } },
+        { type: "at", data: { qq: "user-10001" } },
+        { type: "text", data: { text: " " } },
+        { type: "text", data: { text: "好 你看" } }
+      ])
+      // A private reply is left untouched: the marker is only stripped in groups.
+      replyText = "a [at:user-10001] b"
+      const direct = await nextReply(813)
+      assert.deepEqual(direct.params.message, [
+        { type: "text", data: { text: "a [at:user-10001] b" } }
+      ])
+      reply(direct, ok(813))
+      await ctx.settings.update("custom-onebot", { modelMentions: false })
+      replyText = "好 [at:user-10001] 你看"
+      await turn(812, [
+        { type: "reply", data: { id: "812" } },
+        { type: "text", data: { text: "好 你看" } }
+      ])
+    } finally {
+      replyText = "received"
+      await ctx.settings.update("custom-onebot", { modelMentions: true })
+    }
+  })
+
   await t.test("an unaddressed group message reaches the next member's turn", async () => {
     const before = followups
     const sent = once(newSocket, "message")
