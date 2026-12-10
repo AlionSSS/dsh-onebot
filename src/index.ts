@@ -22,7 +22,9 @@ export { FIELD_SPECS, COMMAND_ROLES, defaultSegmentedReplyPattern } from "./conf
 export type { CommandRole } from "./config/fields"
 export type { OneBotReplyMode, OneBotConfig } from "./config/fields"
 export type {
+  OneBotCommandReply,
   OneBotConnectionState,
+  OneBotForwardNode,
   OneBotId,
   OneBotInteraction,
   OneBotObserver,

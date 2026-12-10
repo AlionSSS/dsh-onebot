@@ -68,6 +68,26 @@ export interface OneBotLocaleLabel {
   readonly key: string
 }
 
+/** One node inside a OneBot v11 merged-forward message. */
+export interface OneBotForwardNode {
+  /** QQ account shown as the sender for this node (defaults to bot's `self_id`). */
+  readonly userId?: OneBotId
+  /** Display nickname shown on this node. */
+  readonly nickname: string
+  /** Plain text or OneBot segments rendered inside this node. */
+  readonly content: string | readonly OneBotSegment[]
+}
+
+/** Structured reply a host command can return instead of a plain text string. */
+export type OneBotCommandReply =
+  | string
+  | {
+      readonly type: "forward"
+      readonly nodes: readonly OneBotForwardNode[]
+      /** Optional plain-text fallback sent via `send_*_msg` if forward delivery fails. */
+      readonly fallbackText?: string
+    }
+
 /** Trusted host hooks; not part of the OneBot wire protocol. */
 export interface OneBotInteraction {
   /**
@@ -83,17 +103,13 @@ export interface OneBotInteraction {
   /** Classify without side effects. The adapter calls the returned function only after authorization and deduplication. */
   command?(
     event: Readonly<Record<string, unknown>>
-  ): (() => Promise<string | undefined>) | undefined
-  openTurn?(
-    event: Readonly<Record<string, unknown>>
-  ): Promise<OneBotTurn | undefined>
+  ): (() => Promise<OneBotCommandReply | undefined>) | undefined
+  openTurn?(event: Readonly<Record<string, unknown>>): Promise<OneBotTurn | undefined>
   /**
    * Session-level static context injected into the system prompt once on the
    * first user message after a new session, reset, or compaction.
    */
-  sessionContext?(
-    event: Readonly<Record<string, unknown>>
-  ): Promise<string | undefined>
+  sessionContext?(event: Readonly<Record<string, unknown>>): Promise<string | undefined>
 }
 
 declare module "@deepseek-ai/cordis" {

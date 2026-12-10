@@ -40,7 +40,12 @@ import {
 import { ensureSystemRoleDefault, type SystemRoleOutcome } from "../config/provider-compat"
 import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
-import { dropStoredSession, sessionControlOf, type DroppedSession, type SessionControlAction } from "./session-control"
+import {
+  dropStoredSession,
+  sessionControlOf,
+  type DroppedSession,
+  type SessionControlAction
+} from "./session-control"
 import {
   archiveSessionFromSidebar,
   attachMissingSessions,
@@ -69,6 +74,7 @@ import type { OneBotLocaleLabel, OneBotToolCatalog, OneBotToolInfo } from "../ga
 import { readCachedToolCatalog, writeCachedToolCatalog } from "./tool-catalog"
 import type { OneBotConfig } from "../config/fields"
 import type {
+  OneBotCommandReply,
   OneBotInteraction,
   OneBotObserver,
   OneBotReplyDraft,
@@ -154,7 +160,11 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
 /** Return the latest `compaction/end` sequence number in the session log, or `-1` if none. */
 function latestCompactionSeq(agent: AgentHandle["agent"]): number {
   const session = agent.session as
-    | { snapshotEvents?: (from?: number) => readonly { readonly type: string; readonly seq?: number }[] }
+    | {
+        snapshotEvents?: (
+          from?: number
+        ) => readonly { readonly type: string; readonly seq?: number }[]
+      }
     | undefined
   const events = session?.snapshotEvents?.(0)
   if (events === undefined) return -1
@@ -231,8 +241,7 @@ export class OneBotClient {
       warn
     })
     this.reply = new ReplyPipeline({
-      request: (action, params, invalidated) =>
-        this.transport.request(action, params, invalidated),
+      request: (action, params, invalidated) => this.transport.request(action, params, invalidated),
       source,
       warn,
       rewrite: (draft, event) => this.rewriteReply(draft, event),
@@ -443,7 +452,13 @@ export class OneBotClient {
     try {
       // The explicit carrier argument keeps `waterfall` from mistaking the draft
       // object for the listener `this`.
-      await this.ctx.waterfall(this.ctx, "onebot/reply", draft, structuredClone(event.raw), () => undefined)
+      await this.ctx.waterfall(
+        this.ctx,
+        "onebot/reply",
+        draft,
+        structuredClone(event.raw),
+        () => undefined
+      )
     } catch (error) {
       this.ctx.logger.warn(
         `onebot: reply hook failed: ${error instanceof Error ? error.message : String(error)}`
@@ -498,7 +513,10 @@ export class OneBotClient {
           return
         }
         if (event.message_id === undefined || this.duplicate(event)) {
-          this.traceDrop(event, event.message_id === undefined ? "control without id" : "duplicate id")
+          this.traceDrop(
+            event,
+            event.message_id === undefined ? "control without id" : "duplicate id"
+          )
           return
         }
         this.queue.enqueue(key, async () => {
@@ -528,20 +546,23 @@ export class OneBotClient {
         // Host commands are authorized by the plugin that provides them; the
         // adapter only decides which chats see them at all.
         if (event.message_id === undefined || this.duplicate(event)) {
-          this.traceDrop(event, event.message_id === undefined ? "command without id" : "duplicate id")
+          this.traceDrop(
+            event,
+            event.message_id === undefined ? "command without id" : "duplicate id"
+          )
           return
         }
         // Start the command in ingress order; only its delivery waits on earlier Agent replies.
         const response = this.runCommand(command)
         this.queue.enqueue(key, async () => {
-          const text = await response
+          const reply = await response
           if (
-            text &&
+            reply !== undefined &&
             !this.stopped &&
             this.ctx.get("onebotInteraction") === interaction &&
             replyAllowed(event, this.source())
           ) {
-            await this.reply.send(event, [{ type: "text", data: { text } }], false)
+            await this.deliverCommandReply(event, reply)
           }
         })
         return
@@ -574,7 +595,8 @@ export class OneBotClient {
       // The quoted message becomes its own block, so the reply id marker is dropped
       // from the body only when the platform returned the quoted content.
       const quoted = await this.quotedContext(event)
-      const bodyText = quoted === undefined ? text : messageContent(event, config.commandPrefix, true)
+      const bodyText =
+        quoted === undefined ? text : messageContent(event, config.commandPrefix, true)
       // Take the context at the turn's queue position: later messages stay out.
       const history =
         config.groupContextEnabled && event.message_type === "group"
@@ -587,9 +609,21 @@ export class OneBotClient {
       if (turn !== undefined) this.activeTurns.add(turn)
       try {
         if (this.stopped) return
-        if (turn !== undefined && (turn.invalidated?.aborted || this.ctx.get("onebotInteraction") !== hooks))
+        if (
+          turn !== undefined &&
+          (turn.invalidated?.aborted || this.ctx.get("onebotInteraction") !== hooks)
+        )
           return
-        await this.run(await this.session(key, event), event, observed, bodyText, sources, turn, history, quoted)
+        await this.run(
+          await this.session(key, event),
+          event,
+          observed,
+          bodyText,
+          sources,
+          turn,
+          history,
+          quoted
+        )
       } finally {
         if (turn !== undefined) this.closeTurn(turn)
       }
@@ -609,12 +643,38 @@ export class OneBotClient {
 
   /** One stderr line explaining why an inbound message ran no turn. */
   private traceDrop(event: OneBotMessageEvent, reason: string): void {
-    console.warn(`[onebot] dropped ${describeChat(event)} msg=${event.message_id ?? "-"}: ${reason}`)
+    console.warn(
+      `[onebot] dropped ${describeChat(event)} msg=${event.message_id ?? "-"}: ${reason}`
+    )
+  }
+
+  private async deliverCommandReply(
+    event: OneBotMessageEvent,
+    reply: OneBotCommandReply
+  ): Promise<void> {
+    if (typeof reply === "string") {
+      if (reply !== "")
+        await this.reply.send(event, [{ type: "text", data: { text: reply } }], false)
+      return
+    }
+    if (reply.type === "forward") {
+      if (reply.nodes.length > 0) {
+        try {
+          await this.reply.sendForward(event, reply.nodes)
+          return
+        } catch {
+          this.ctx.logger.warn("onebot: forward command reply failed, falling back to plain text")
+        }
+      }
+      if (reply.fallbackText !== undefined && reply.fallbackText !== "") {
+        await this.reply.send(event, [{ type: "text", data: { text: reply.fallbackText } }], false)
+      }
+    }
   }
 
   private async runCommand(
-    command: () => Promise<string | undefined>
-  ): Promise<string | undefined> {
+    command: () => Promise<OneBotCommandReply | undefined>
+  ): Promise<OneBotCommandReply | undefined> {
     try {
       return await command()
     } catch {
@@ -658,10 +718,7 @@ export class OneBotClient {
    * and archives the previous store first. Role authorization already ran in
    * `commandAllowed`, so this only performs the action.
    */
-  private async runSessionControl(
-    key: string,
-    action: SessionControlAction
-  ): Promise<string> {
+  private async runSessionControl(key: string, action: SessionControlAction): Promise<string> {
     const dropped = await this.applySessionControl(key, action)
     return action === "reset"
       ? `会话已清空${dropped.removed ? "（含落盘记录）" : ""}，下一条消息起从零开始。`
@@ -862,7 +919,8 @@ export class OneBotClient {
       | undefined
     if (session?.append === undefined) return
     try {
-      if (session.snapshotEvents?.().some((event) => event.type === "session/title") === true) return
+      if (session.snapshotEvents?.().some((event) => event.type === "session/title") === true)
+        return
       session.append("session/title", { title, messageSeqs: [], source: { kind: "user" } })
     } catch (error) {
       this.ctx.logger.warn(
@@ -1166,17 +1224,23 @@ export class OneBotClient {
     // The interaction service may not exist yet when the plugin starts, but it
     // does by the time the page asks; resolving here keeps the group title live
     // even when only a previous session's tool cache is available.
-    if (this.builtinTools.length > 0 && (this.builtinPlugin === undefined || this.builtinPluginLabel === undefined)) {
+    if (
+      this.builtinTools.length > 0 &&
+      (this.builtinPlugin === undefined || this.builtinPluginLabel === undefined)
+    ) {
       const interaction = this.interactionService()
       this.builtinPlugin = this.builtinPlugin ?? interaction?.name ?? this.fiberPluginName()
       this.builtinPluginLabel = this.builtinPluginLabel ?? interaction?.label
-      if (this.builtinPlugin !== undefined || this.builtinPluginLabel !== undefined) this.cacheCatalog()
+      if (this.builtinPlugin !== undefined || this.builtinPluginLabel !== undefined)
+        this.cacheCatalog()
     }
     return {
       tools: this.hostToolsCache ?? [],
       builtin: this.builtinTools,
       ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
-      ...(this.builtinPluginLabel === undefined ? {} : { builtinPluginLabel: this.builtinPluginLabel })
+      ...(this.builtinPluginLabel === undefined
+        ? {}
+        : { builtinPluginLabel: this.builtinPluginLabel })
     }
   }
 
@@ -1186,7 +1250,9 @@ export class OneBotClient {
       tools: this.hostToolsCache,
       builtin: this.builtinTools,
       ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
-      ...(this.builtinPluginLabel === undefined ? {} : { builtinPluginLabel: this.builtinPluginLabel })
+      ...(this.builtinPluginLabel === undefined
+        ? {}
+        : { builtinPluginLabel: this.builtinPluginLabel })
     })
   }
 
@@ -1296,11 +1362,15 @@ export class OneBotClient {
     if (hooks?.sessionContext === undefined) {
       if (entry.sessionMemoryRef !== undefined) entry.sessionMemoryRef.current = ""
       entry.sessionMemoryLoaded = false
-    } else if (!entry.sessionMemoryLoaded || compactionSeq > (entry.sessionMemoryCompactionSeq ?? -1)) {
+    } else if (
+      !entry.sessionMemoryLoaded ||
+      compactionSeq > (entry.sessionMemoryCompactionSeq ?? -1)
+    ) {
       try {
         const next = await hooks.sessionContext(observed)
         if (this.stopped || invalidated?.aborted) return
-        if (entry.sessionMemoryRef !== undefined) entry.sessionMemoryRef.current = next?.trim() ?? ""
+        if (entry.sessionMemoryRef !== undefined)
+          entry.sessionMemoryRef.current = next?.trim() ?? ""
         entry.sessionMemoryLoaded = true
         entry.sessionMemoryCompactionSeq = compactionSeq
       } catch (error) {

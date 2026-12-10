@@ -53,7 +53,7 @@ await test("DSH settings update reconnects transport and an existing session res
       register(tool) {
         offered.add(tool.name)
         return () => offered.delete(tool.name)
-      },
+      }
     })
     options.setup(agentCtx)
     return {
@@ -67,10 +67,12 @@ await test("DSH settings update reconnects transport and an existing session res
           inbound = message
           offeredDuringTurn = [...offered]
           // The agent's own final text, exactly what the host would log.
-          sessionEvents = [{
-            type: "assistant/message",
-            data: { message: { content: [{ type: "text", text: replyText }] } }
-          }]
+          sessionEvents = [
+            {
+              type: "assistant/message",
+              data: { message: { content: [{ type: "text", text: replyText }] } }
+            }
+          ]
         }
       },
       async dispose() {}
@@ -135,7 +137,11 @@ await test("DSH settings update reconnects transport and an existing session res
   await ctx.loader.create({
     id: "custom-onebot",
     name: "./lib/index.js",
-    config: { url: `ws://127.0.0.1:${upstream.address().port}`, persona: "测试人格", keepDshPrompt: false }
+    config: {
+      url: `ws://127.0.0.1:${upstream.address().port}`,
+      persona: "测试人格",
+      keepDshPrompt: false
+    }
   })
   await ctx.loader.await()
   entry = [...ctx.loader.entries()].find((row) => row.options.id === "custom-onebot")
@@ -352,8 +358,8 @@ await test("DSH settings update reconnects transport and an existing session res
         self_id: 42,
         action: action.action,
         params: action.params,
-      message_id: 456,
-      source_sub_type: "friend"
+        message_id: 456,
+        source_sub_type: "friend"
       })
       reply(action, ok(456))
       await flushFrames()
@@ -599,8 +605,14 @@ await test("DSH settings update reconnects transport and an existing session res
     assert.equal(request.params.group_id, 8)
     assert.equal(followups, before + 1)
     assert.match(inbound.content[0].text, /^你怎么看$/)
-    assert.match(inbound.content[1].text, /Current datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+/)
-    assert.match(inbound.content[2].text, /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/)
+    assert.match(
+      inbound.content[1].text,
+      /Current datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+/
+    )
+    assert.match(
+      inbound.content[2].text,
+      /<system_reminder>[\s\S]*\[7\/\d{2}:\d{2}:\d{2}\]: 我先说一句[\s\S]*--- END CONTEXT ---[\s\S]*<\/system_reminder>/
+    )
     reply(request, ok(460))
   })
 
@@ -698,47 +710,56 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(sent, ok(901))
   })
 
-  await t.test("host memory context and tools reach the turn when the interaction plugin is present", async () => {
-    const memoryTool = {
-      name: "recall_memory",
-      description: "Recall stored memories.",
-      parameters: {},
-      output: { schema: { type: "string" }, render: () => [] },
-      execute: async () => "ok"
-    }
-    const fiber = await ctx.plugin({
-      apply(pluginCtx) {
-        pluginCtx.provide("onebotInteraction", {
-          openTurn: async () => ({
-            context: () => "MEMORY: persona hint",
-            tools: [memoryTool],
-            close() {}
-          })
-        })
+  await t.test(
+    "host memory context and tools reach the turn when the interaction plugin is present",
+    async () => {
+      const memoryTool = {
+        name: "recall_memory",
+        description: "Recall stored memories.",
+        parameters: {},
+        output: { schema: { type: "string" }, render: () => [] },
+        execute: async () => "ok"
       }
-    })
+      const fiber = await ctx.plugin({
+        apply(pluginCtx) {
+          pluginCtx.provide("onebotInteraction", {
+            openTurn: async () => ({
+              context: () => "MEMORY: persona hint",
+              tools: [memoryTool],
+              close() {}
+            })
+          })
+        }
+      })
 
-    const on = await nextReply(701)
-    assert.ok(inbound.content.some((block) => block.type === "text" && block.text === "\nMEMORY: persona hint"))
-    assert.ok(offeredDuringTurn.includes("recall_memory"))
-    reply(on, ok(463))
+      const on = await nextReply(701)
+      assert.ok(
+        inbound.content.some(
+          (block) => block.type === "text" && block.text === "\nMEMORY: persona hint"
+        )
+      )
+      assert.ok(offeredDuringTurn.includes("recall_memory"))
+      reply(on, ok(463))
 
-    // The adapter owns registration, so a disabled memory tool is simply skipped.
-    await ctx.settings.update("custom-onebot", { disabledBuiltinTools: ["recall_memory"] })
-    const blocked = await nextReply(703)
-    assert.equal(offeredDuringTurn.includes("recall_memory"), false)
-    reply(blocked, ok(465))
-    await ctx.settings.update("custom-onebot", { disabledBuiltinTools: [] })
+      // The adapter owns registration, so a disabled memory tool is simply skipped.
+      await ctx.settings.update("custom-onebot", { disabledBuiltinTools: ["recall_memory"] })
+      const blocked = await nextReply(703)
+      assert.equal(offeredDuringTurn.includes("recall_memory"), false)
+      reply(blocked, ok(465))
+      await ctx.settings.update("custom-onebot", { disabledBuiltinTools: [] })
 
-    await fiber.dispose()
-    const after = await nextReply(702)
-    assert.equal(
-      inbound.content.some((block) => block.type === "text" && block.text === "\nMEMORY: persona hint"),
-      false
-    )
-    assert.equal(offeredDuringTurn.includes("recall_memory"), false)
-    reply(after, ok(464))
-  })
+      await fiber.dispose()
+      const after = await nextReply(702)
+      assert.equal(
+        inbound.content.some(
+          (block) => block.type === "text" && block.text === "\nMEMORY: persona hint"
+        ),
+        false
+      )
+      assert.equal(offeredDuringTurn.includes("recall_memory"), false)
+      reply(after, ok(464))
+    }
+  )
 
   await t.test("a host command from an ordinary member is left to the host plugin", async () => {
     const fiber = await ctx.plugin({
@@ -776,6 +797,125 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(request, ok(1001))
     await fiber.dispose()
   })
+
+  await t.test(
+    "a host command can return a merged-forward reply and falls back to plain text on failure",
+    async () => {
+      const fiber = await ctx.plugin({
+        apply(pluginCtx) {
+          pluginCtx.provide("onebotInteraction", {
+            command(event) {
+              const text = Array.isArray(event.message)
+                ? event.message.map((segment) => segment.data?.text ?? "").join("")
+                : String(event.message)
+              return text.trim() === "/imem me"
+                ? async () => ({
+                    type: "forward",
+                    nodes: [
+                      { nickname: "记忆画像卡", content: "👤 新月（9）" },
+                      { userId: "99", nickname: "身份定位", content: "• 测试身份" }
+                    ],
+                    fallbackText: "👤 新月（9）\n• 测试身份"
+                  })
+                : undefined
+            }
+          })
+        }
+      })
+
+      // 1. Group merged-forward reply (even when server only returns res_id without message_id)
+      const groupSent = once(newSocket, "message")
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 9,
+        message_id: 1002,
+        time: 51,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " /imem me" } }
+        ],
+        sender: { user_id: 9, nickname: "新月", role: "member" }
+      })
+      const [groupRaw] = await groupSent
+      const groupRequest = JSON.parse(groupRaw.toString())
+      assert.equal(groupRequest.action, "send_group_forward_msg")
+      assert.equal(groupRequest.params.group_id, 8)
+      assert.deepEqual(groupRequest.params.messages, [
+        {
+          type: "node",
+          data: {
+            user_id: "42",
+            nickname: "记忆画像卡",
+            content: [{ type: "text", data: { text: "👤 新月（9）" } }]
+          }
+        },
+        {
+          type: "node",
+          data: {
+            user_id: "99",
+            nickname: "身份定位",
+            content: [{ type: "text", data: { text: "• 测试身份" } }]
+          }
+        }
+      ])
+      reply(groupRequest, { status: "ok", retcode: 0, data: { res_id: "forward-res-1" } })
+
+      // 2. Private merged-forward reply
+      const privateSent = once(newSocket, "message")
+      sendFrame({
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        self_id: 42,
+        user_id: 7,
+        message_id: 1003,
+        time: 52,
+        message: "/imem me"
+      })
+      const [privateRaw] = await privateSent
+      const privateRequest = JSON.parse(privateRaw.toString())
+      assert.equal(privateRequest.action, "send_private_forward_msg")
+      assert.equal(privateRequest.params.user_id, 7)
+      assert.equal(privateRequest.params.messages.length, 2)
+      reply(privateRequest, ok(1003))
+
+      // 3. Automatic plain-text fallback when forward API fails
+      const failedForwardSent = once(newSocket, "message")
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 9,
+        message_id: 1004,
+        time: 53,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " /imem me" } }
+        ],
+        sender: { user_id: 9, nickname: "新月", role: "member" }
+      })
+      const [failedRaw] = await failedForwardSent
+      const failedRequest = JSON.parse(failedRaw.toString())
+      assert.equal(failedRequest.action, "send_group_forward_msg")
+      const fallbackSent = once(newSocket, "message")
+      reply(failedRequest, { status: "failed", retcode: 100, wording: "forward disabled" })
+      const [fallbackRaw] = await fallbackSent
+      const fallbackRequest = JSON.parse(fallbackRaw.toString())
+      assert.equal(fallbackRequest.action, "send_group_msg")
+      assert.deepEqual(fallbackRequest.params.message, [
+        { type: "text", data: { text: "👤 新月（9）\n• 测试身份" } }
+      ])
+      reply(fallbackRequest, ok(1004))
+
+      await fiber.dispose()
+    }
+  )
 
   socket.close()
 })

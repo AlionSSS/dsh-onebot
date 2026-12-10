@@ -4,10 +4,17 @@
  * the pause between parts, the send call and the confirmed-send receipt.
  */
 
-import { isId, mentionIdOf, replySegments, segmentedReplyParts, type OneBotMessageEvent } from "../protocol/protocol"
+import {
+  isId,
+  mentionIdOf,
+  replySegments,
+  segmentedReplyParts,
+  type OneBotMessageEvent
+} from "../protocol/protocol"
 import type { OneBotActionResult } from "../protocol/transport"
 import type { OneBotConfig } from "../config/fields"
 import type {
+  OneBotForwardNode,
   OneBotObserver,
   OneBotReplyDraft,
   OneBotSegment,
@@ -124,15 +131,11 @@ export class ReplyPipeline {
       const parsed = extractMentions(draft.text)
       draft.text = parsed.text
       if (config.modelMentions && parsed.ids.length > 0)
-        draft.mentions = [
-          ...(Array.isArray(draft.mentions) ? draft.mentions : []),
-          ...parsed.ids
-        ]
+        draft.mentions = [...(Array.isArray(draft.mentions) ? draft.mentions : []), ...parsed.ids]
     }
     const reply = normalizedReply(draft)
     if (reply === undefined) return
-    const parts =
-      reply.text === undefined ? undefined : segmentedReplyParts(reply.text, config)
+    const parts = reply.text === undefined ? undefined : segmentedReplyParts(reply.text, config)
     if (parts === undefined) {
       await this.send(event, replySegments(event, reply, draft.quote === true), true, turn)
       return
@@ -203,6 +206,48 @@ export class ReplyPipeline {
         turn?.confirmationContext
       )
     )
+  }
+
+  /** Send one merged-forward message (`send_group_forward_msg` / `send_private_forward_msg`). */
+  async sendForward(
+    event: OneBotMessageEvent,
+    nodes: readonly OneBotForwardNode[],
+    turn?: OneBotTurn
+  ): Promise<void> {
+    if (nodes.length === 0) return
+    const messages: OneBotSegment[] = nodes.map((node) => ({
+      type: "node",
+      data: {
+        user_id: String(node.userId ?? event.self_id),
+        nickname: node.nickname,
+        content:
+          typeof node.content === "string"
+            ? [{ type: "text", data: { text: node.content } }]
+            : [...node.content]
+      }
+    }))
+    const send =
+      event.message_type === "private"
+        ? ({
+            action: "send_private_forward_msg",
+            params: { user_id: event.user_id, messages }
+          } as const)
+        : event.group_id !== undefined
+          ? ({
+              action: "send_group_forward_msg",
+              params: { group_id: event.group_id, messages }
+            } as const)
+          : undefined
+    if (send === undefined) throw new Error("onebot: group reply has no group_id")
+    const result = await this.deps.request(send.action, send.params, turn?.invalidated)
+    if (result === undefined) return
+    const { data } = result
+    const id =
+      data !== null && typeof data === "object" && "message_id" in data
+        ? data.message_id
+        : undefined
+    const messageId = isId(id) ? id : isId(data) ? data : undefined
+    if (messageId !== undefined) this.rememberSent(messageId)
   }
 
   private rememberSent(id: string | number): void {
