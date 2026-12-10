@@ -87,11 +87,8 @@ export {
   sessionKey
 } from "./protocol/protocol"
 export {
-  dropStoredSession,
-  escapeSessionDirectory,
   sessionControlOf,
   sessionStorageRoot,
-  type DroppedSession,
   type SessionControlAction
 } from "./conversation/session-control"
 export { messageEventSeq, type LoggedSessionEvent } from "./conversation/session-surface"
@@ -117,10 +114,8 @@ export {
   attachSessionToWorkspace,
   detachOrphanedSessions,
   ensureSessionWorkspace,
-  restoreArchivedSessions,
   sessionTitleOf,
   sessionWorkspaceDirectory,
-  unarchiveSessionFromSidebar,
   type SessionWorkspace,
   type SessionWorkspaceRegistry,
   type StoredConversation

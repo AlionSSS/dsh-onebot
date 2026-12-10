@@ -171,8 +171,7 @@ async function handleRequest(
         ...(limit === undefined ? {} : { limit })
       }
     } else {
-      if (fields.action !== "reset" && fields.action !== "new" && fields.action !== "delete")
-        throw new Error("action must be reset, new or delete")
+      if (fields.action !== "new") throw new Error("action must be new")
       requestBody = { kind: "action", id: fields.id, action: fields.action }
     }
   } catch (error) {

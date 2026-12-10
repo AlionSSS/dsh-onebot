@@ -8,7 +8,7 @@ import {
 } from "@deepseek-ai/dsh-agent"
 import type {} from "@deepseek-ai/dsh-agent-default-model"
 import { createUserMessage, type ContentBlock } from "@deepseek-ai/dsh-llm"
-import { SessionId, type SessionHeader } from "@deepseek-ai/dsh-session"
+import { SessionId } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
 import type {} from "@deepseek-ai/dsh-system-prompt"
 import { scopeOf, scopeParentOf } from "@deepseek-ai/dsh-scope"
@@ -30,7 +30,7 @@ import {
   type OneBotMessageEvent
 } from "../protocol/protocol"
 import { saveIncomingImages } from "./images"
-import { GroupContext, groupContextKeyOf, type GroupHistory } from "./group-context"
+import { GroupContext, type GroupHistory } from "./group-context"
 import {
   hasMutableRoute,
   pinModelSelection,
@@ -40,22 +40,15 @@ import {
 import { ensureSystemRoleDefault, type SystemRoleOutcome } from "../config/provider-compat"
 import { ReplyPipeline } from "./reply-pipeline"
 import { SerialQueue } from "./serial-queue"
-import {
-  dropStoredSession,
-  sessionControlOf,
-  type DroppedSession,
-  type SessionControlAction
-} from "./session-control"
+import { sessionControlOf } from "./session-control"
 import {
   archiveSessionFromSidebar,
   attachMissingSessions,
   attachSessionToWorkspace,
   detachOrphanedSessions,
   ensureSessionWorkspace,
-  restoreArchivedSessions,
   sessionTitleOf,
   sessionWorkspaceDirectory,
-  unarchiveSessionFromSidebar,
   type SessionWorkspace
 } from "./session-workspace"
 import {
@@ -100,6 +93,8 @@ declare module "@deepseek-ai/dsh-llm" {
 }
 
 interface SessionEntry {
+  /** Concrete session id held by this entry (may carry a `~n` suffix). */
+  sessionId: string
   handle: AgentHandle
   /** Agent scope, kept so each turn can register its own memory tools. */
   scope?: Context
@@ -324,6 +319,16 @@ export class OneBotClient {
    * it again, while a fresh process rebuilds that index from the stored headers.
    * Call this once per process, when persistence is available.
    */
+  private archivedSessionIds(): ReadonlySet<string> {
+    const registry = this.ctx.get("workspaceRegistry")
+    if (registry === undefined) return new Set()
+    try {
+      return new Set(registry.archivedSessionIds ?? [])
+    } catch {
+      return new Set()
+    }
+  }
+
   async regroupStoredSessions(): Promise<void> {
     const persistence = this.ctx.get("sessionPersistence")
     if (persistence === undefined) return
@@ -334,20 +339,14 @@ export class OneBotClient {
         id: snapshot.header.id,
         cwd: snapshot.header.cwd
       }))
+      const archivedIds = this.archivedSessionIds()
       // A row whose log is gone must not survive the restart: it would show up
-      // as the conversation the administrator deleted, next to its successor.
+      // as an empty slot next to active conversations.
       this.trace(
         `startup: ${sessions.length} stored conversation(s), ${
           workspace.sessionIds?.length ?? 0
         } workspace member(s)`
       )
-      // A stored conversation whose id is still archived (its deleted
-      // predecessor's mark) is silenced by the host's archived-session gate, so
-      // the store is what lifts it back before anything else runs.
-      const lifted = await restoreArchivedSessions(this.ctx, sessions, (message) =>
-        this.warnVisible(message)
-      )
-      if (lifted > 0) this.trace(`startup: lifted ${lifted} stale archive mark(s)`)
       const dropped = await detachOrphanedSessions(
         workspace,
         sessions,
@@ -355,7 +354,12 @@ export class OneBotClient {
         (message) => this.warnVisible(message)
       )
       if (dropped > 0) this.trace(`startup: dropped ${dropped} deleted row(s) from the workspace`)
-      await attachMissingSessions(workspace, sessions, (message) => this.warnVisible(message))
+      await attachMissingSessions(
+        workspace,
+        sessions,
+        (message) => this.warnVisible(message),
+        archivedIds
+      )
     } catch (error) {
       this.warnVisible(
         `onebot: failed to regroup the stored sessions: ${error instanceof Error ? error.message : String(error)}`
@@ -389,20 +393,27 @@ export class OneBotClient {
     const persistence = this.ctx.get("sessionPersistence")
     if (persistence === undefined) return { sessions: [] }
     const snapshots = await persistence.list()
+    const archivedIds = this.archivedSessionIds()
     const sessions: OneBotSessionSummary[] = []
     for (const snapshot of snapshots) {
       const target = parseOneBotSessionId(snapshot.header.id)
       if (target === undefined) continue
+      const archived = archivedIds.has(snapshot.header.id)
+      const liveEntry = this.sessions.get(chatKeyOf(snapshot.header.id))
       sessions.push({
         ...target,
         id: snapshot.header.id,
         createdAt: snapshot.header.createdAt,
         ...(snapshot.eventCount === undefined ? {} : { eventCount: snapshot.eventCount }),
         ...(snapshot.sizeBytes === undefined ? {} : { sizeBytes: snapshot.sizeBytes }),
-        live: this.sessions.has(snapshot.header.id)
+        live: !archived && liveEntry?.sessionId === snapshot.header.id,
+        archived
       })
     }
-    sessions.sort((left, right) => right.createdAt - left.createdAt)
+    sessions.sort((left, right) => {
+      if (left.archived !== right.archived) return left.archived ? 1 : -1
+      return right.createdAt - left.createdAt
+    })
     return { sessions }
   }
 
@@ -417,17 +428,13 @@ export class OneBotClient {
     )
   }
 
-  /** Apply the same reset/new behaviour as `/reset` and `/new`, plus a plain delete. */
+  /** Archive one conversation so the next message starts a fresh session. */
   sessionAction(id: string, action: OneBotSessionAdminAction): Promise<OneBotSessionActionResult> {
     if (parseOneBotSessionId(id) === undefined)
       return Promise.reject(new Error("unknown OneBot session"))
     return this.queue.serial(chatKeyOf(id), async () => {
-      const dropped = await this.applySessionControl(id, action)
-      return {
-        action,
-        removed: dropped.removed,
-        ...(dropped.archivedTo === undefined ? {} : { archivedTo: dropped.archivedTo })
-      }
+      const archived = await this.archiveSession(id)
+      return { action, archived }
     })
   }
 
@@ -507,8 +514,7 @@ export class OneBotClient {
           this.traceDrop(event, "control line not allowed in this chat")
           return
         }
-        const roles = control === "reset" ? config.commandResetRoles : config.commandNewRoles
-        if (!commandRoleAllowed(event, roles, config.commandAdminIds)) {
+        if (!commandRoleAllowed(event, config.commandNewRoles, config.commandAdminIds)) {
           this.traceDrop(event, "sender has no role for this control line")
           return
         }
@@ -520,7 +526,7 @@ export class OneBotClient {
           return
         }
         this.queue.enqueue(key, async () => {
-          const text = await this.runSessionControl(key, control)
+          const text = await this.runSessionControl(key)
           if (text !== "" && !this.stopped && replyAllowed(event, this.source()))
             await this.reply.send(event, [{ type: "text", data: { text } }], false)
         })
@@ -718,154 +724,61 @@ export class OneBotClient {
    * and archives the previous store first. Role authorization already ran in
    * `commandAllowed`, so this only performs the action.
    */
-  private async runSessionControl(key: string, action: SessionControlAction): Promise<string> {
-    const dropped = await this.applySessionControl(key, action)
-    return action === "reset"
-      ? `会话已清空${dropped.removed ? "（含落盘记录）" : ""}，下一条消息起从零开始。`
-      : `已新开空会话${dropped.removed ? "，旧会话已归档" : ""}。`
+  private async runSessionControl(key: string): Promise<string> {
+    const archived = await this.archiveActiveSession(key)
+    return archived
+      ? "已归档旧会话，下一条消息起开始新对话。"
+      : "当前没有进行中的会话，下一条消息将直接开始新对话。"
   }
 
   /**
-   * Drop the in-memory conversation and its stored copy. `reset` keeps the
-   * session id and materializes an empty successor; `new` archives the old
-   * store; `delete` removes it without an archive.
+   * Archive whichever session is currently active for `chatKey` (live in memory
+   * or the latest unarchived stored log) so the next message opens a fresh id.
    */
-  private async applySessionControl(
-    key: string,
-    action: OneBotSessionAdminAction
-  ): Promise<DroppedSession> {
-    const persistence = this.ctx.get("sessionPersistence")
-    const snapshot =
-      action === "reset" && persistence !== undefined
-        ? await persistence.stat(SessionId(key)).catch(() => undefined)
-        : undefined
-    const entry = this.sessions.get(chatKeyOf(key))
-    this.sessions.delete(chatKeyOf(key))
-    this.sessionPromises.delete(chatKeyOf(key))
-    if (entry !== undefined) {
+  private async archiveActiveSession(chatKey: string): Promise<boolean> {
+    const live = this.sessions.get(chatKey)
+    if (live !== undefined) return this.archiveSession(live.sessionId)
+    const stored = await this.resolveStoredConversation(chatKey)
+    if (!stored.exists) return false
+    return this.archiveSession(stored.id)
+  }
+
+  /**
+   * Archive one conversation using the host's native workspace registry.
+   *
+   * Stored session logs in DSH are append-only and immutable: instead of
+   * deleting files out of band or reusing the same id, the old conversation is
+   * archived (stopping active turns and hiding it from the sidebar) and the
+   * next inbound message opens a fresh `~n` id.
+   */
+  private async archiveSession(id: string): Promise<boolean> {
+    const chatKey = chatKeyOf(id)
+    const entry = this.sessions.get(chatKey)
+    if (entry !== undefined && entry.sessionId === id) {
+      this.sessions.delete(chatKey)
+      this.sessionPromises.delete(chatKey)
       try {
         await entry.handle.dispose()
       } catch {
-        this.ctx.logger.warn("onebot: failed to dispose the session being reset")
+        this.ctx.logger.warn("onebot: failed to dispose the session being archived")
       }
     }
-    // `delete` hides the row in the host's session list before the log goes
-    // away: the registry only archives a session it can still see. Detaching
-    // instead would only move the row into the ungrouped bucket.
-    if (action === "delete") {
-      try {
-        await archiveSessionFromSidebar(this.ctx, key)
-      } catch {
-        this.ctx.logger.warn("onebot: failed to hide the deleted session in the workspace")
-      }
-    }
-    let dropped: DroppedSession = { removed: false }
     try {
-      dropped = await dropStoredSession(key, { archive: action === "new" })
-    } catch {
-      this.ctx.logger.warn("onebot: failed to remove the persisted session")
-    }
-    // The stored log is gone, so the workspace must forget the id too: a slot
-    // without a log comes back as a headless row as soon as its archive mark is
-    // lifted, which reads as "the conversation I deleted came back".
-    if (action === "delete") {
-      try {
-        const workspace = await ensureSessionWorkspace(this.ctx)
-        await workspace?.detachSession?.(key)
-        this.trace(`control ${key}: dropped the deleted row from the workspace`)
-      } catch (error) {
-        this.warnVisible(
-          `onebot: failed to drop the deleted session from the workspace: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
-    }
-    // A reset or delete also forgets the unaddressed remarks waiting for the
-    // next turn; a new session keeps them so the conversation can carry over.
-    if (action !== "new") {
-      const target = parseOneBotSessionId(key)
-      const bucket = target === undefined ? undefined : groupContextKeyOf(target)
-      if (bucket !== undefined) this.groupContext.forget(bucket)
-    }
-    // The empty successor makes reset visibly "clear but keep this conversation":
-    // the row survives with zero messages and the next message resumes the same id.
-    // Without one the id is gone, so its row must go too; otherwise the live
-    // Agent that kept the id shows up beside the conversation the next message
-    // opens under the canonical id.
-    if (action === "reset") {
-      const recreated =
-        snapshot !== undefined && (await this.materializeEmptySession(snapshot.header))
-      if (!recreated) await this.hideDroppedSession(key)
-    }
-    return dropped
-  }
-
-  /**
-   * Recreate an empty stored session from a header captured before deletion.
-   *
-   * Fails while a write handle still owns the session: materializing claims the
-   * directory's write lease, and an Agent the web UI opened - one this adapter
-   * borrowed instead of creating - keeps that lease until the host closes it.
-   * The caller hides the row in that case; the failure is reported so the
-   * reason is not left in the host's in-memory logger only.
-   *
-   * @returns True when the successor exists in the store afterwards.
-   */
-  private async materializeEmptySession(header: SessionHeader): Promise<boolean> {
-    const persistence = this.ctx.get("sessionPersistence")
-    if (persistence === undefined || header.isSeeded) return false
-    try {
-      const handle = await persistence.create(header)
-      try {
-        await handle.flush()
-      } finally {
-        await handle.close()
-      }
-      return true
+      await archiveSessionFromSidebar(this.ctx, id)
+      this.trace(`control ${id}: archived the session`)
     } catch (error) {
       this.warnVisible(
-        `onebot: failed to recreate the empty session ${header.id} after reset: ${
-          error instanceof Error ? error.message : String(error)
-        }`
+        `onebot: failed to archive ${id}: ${error instanceof Error ? error.message : String(error)}`
       )
       return false
     }
-  }
-
-  /**
-   * Hide a conversation whose stored log is gone, together with its workspace
-   * slot. A row kept alive by an Agent the host still owns is drawn from that
-   * live session, so archiving is what removes it from the sidebar, and the
-   * slot is dropped so the archive mark is not needed to keep it hidden.
-   */
-  private async hideDroppedSession(key: string): Promise<void> {
-    try {
-      await archiveSessionFromSidebar(this.ctx, key)
-      this.trace(`control ${key}: hid the row left without a stored log`)
-    } catch (error) {
-      this.warnVisible(
-        `onebot: failed to hide ${key} after the reset: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-    }
-    try {
-      const workspace = await ensureSessionWorkspace(this.ctx)
-      await workspace?.detachSession?.(key)
-    } catch (error) {
-      this.warnVisible(
-        `onebot: failed to drop ${key} from the workspace after the reset: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-    }
+    return true
   }
 
   /** Prefer the live log (it may be ahead of the flushed store), then storage. */
   private async sessionEvents(id: string): Promise<readonly StoredSessionEvent[]> {
     const live = this.sessions.get(chatKeyOf(id))
-    if (live !== undefined) {
+    if (live !== undefined && live.sessionId === id) {
       const session = live.handle.agent.session as
         | { snapshotEvents?: () => readonly StoredSessionEvent[] }
         | undefined
@@ -886,15 +799,22 @@ export class OneBotClient {
   private session(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
     const existing = this.sessions.get(key)
     if (existing !== undefined) {
-      // A borrowed Agent belongs to the DSH surface that opened the conversation;
-      // once that surface closes it, the id is free again and must be re-resolved.
-      // A rebuilt conversation answers to a derived id, so the registry - not the
-      // chat key - is what proves the borrowed Agent is still there.
-      const alive =
-        this.ctx.agents.get?.(SessionId(key)) === existing.handle.agent ||
-        this.ctx.agents.list?.().includes(existing.handle.agent) === true
-      if (existing.adopted !== true || alive) return Promise.resolve(existing)
-      this.sessions.delete(key)
+      // If the conversation was archived (via `/new`, settings, or the DSH
+      // sidebar directly), drop the cached handle so a fresh id is opened.
+      if (this.archivedSessionIds().has(existing.sessionId)) {
+        this.sessions.delete(key)
+        void existing.handle.dispose().catch(() => {})
+      } else {
+        // A borrowed Agent belongs to the DSH surface that opened the conversation;
+        // once that surface closes it, the id is free again and must be re-resolved.
+        // A derived conversation answers to a `~n` id, so the registry - not the
+        // chat key - is what proves the borrowed Agent is still there.
+        const alive =
+          this.ctx.agents.get?.(SessionId(existing.sessionId)) === existing.handle.agent ||
+          this.ctx.agents.list?.().includes(existing.handle.agent) === true
+        if (existing.adopted !== true || alive) return Promise.resolve(existing)
+        this.sessions.delete(key)
+      }
     }
     const pending = this.sessionPromises.get(key)
     if (pending !== undefined) return pending
@@ -930,28 +850,37 @@ export class OneBotClient {
   }
 
   /**
-   * The stored conversation this chat continues.
+   * The stored conversation this chat continues, or the next unused id when all
+   * previous conversations for this chat have been archived.
    *
-   * A chat normally keeps one deterministic id for life. A delete can leave the
-   * host still owning that id - its Agent survives with no stored session - so
-   * a later create is refused with "already exists". Such a chat is rebuilt
-   * under the same id plus a counter, and the newest one it owns is what later
-   * messages resume.
+   * Each chat starts at its canonical `key`. When a conversation is archived
+   * (via `/new`, settings, or DSH's sidebar), its immutable log remains stored
+   * and the next inbound message opens `${key}~n` with the next counter.
    */
   private async resolveStoredConversation(key: string): Promise<{ id: string; exists: boolean }> {
+    const archived = this.archivedSessionIds()
     const persistence = this.ctx.get("sessionPersistence")
-    if (persistence === undefined) return { id: key, exists: false }
-    try {
-      const ids = (await persistence.list()).map((snapshot) => String(snapshot.header.id))
-      if (ids.includes(key)) return { id: key, exists: true }
-      const siblings = ids
-        .filter((candidate) => candidate.startsWith(`${key}~`))
-        .sort((left, right) => rebuiltSuffix(left) - rebuiltSuffix(right))
-      const latest = siblings.at(-1)
-      return latest === undefined ? { id: key, exists: false } : { id: latest, exists: true }
-    } catch {
-      return { id: key, exists: false }
+    let storedIds: string[] = []
+    if (persistence !== undefined) {
+      try {
+        storedIds = (await persistence.list()).map((snapshot) => String(snapshot.header.id))
+      } catch {
+        storedIds = []
+      }
     }
+    const isSibling = (candidate: string): boolean =>
+      candidate === key || candidate.startsWith(`${key}~`)
+    const storedSiblings = storedIds.filter(isSibling)
+    const activeStored = storedSiblings
+      .filter((candidate) => !archived.has(candidate))
+      .sort((left, right) => rebuiltSuffix(left) - rebuiltSuffix(right))
+    const latestActive = activeStored.at(-1)
+    if (latestActive !== undefined) return { id: latestActive, exists: true }
+
+    const allSiblings = [...storedSiblings, ...[...archived].filter(isSibling)]
+    if (allSiblings.length === 0) return { id: key, exists: false }
+    const maxSuffix = Math.max(...allSiblings.map(rebuiltSuffix))
+    return { id: `${key}~${maxSuffix + 1}`, exists: false }
   }
 
   private async createSession(key: string, event: OneBotMessageEvent): Promise<SessionEntry> {
@@ -976,6 +905,7 @@ export class OneBotClient {
     const live = this.ctx.agents.get?.(sessionId)
     if (live !== undefined && exists) {
       const entry: SessionEntry = {
+        sessionId: id,
         handle: { agent: live, dispose: async () => {} },
         adopted: true,
         scope: live.ctx
@@ -986,7 +916,7 @@ export class OneBotClient {
       return entry
     }
     if (live !== undefined)
-      this.trace(`open ${key}: a live agent outlived its deleted session; opening a new one`)
+      this.trace(`open ${key}: a live agent owns ${id}; opening a fresh id if needed`)
     let setupScope: Context | undefined
     const sessionMemoryRef = { current: "" }
     const setup: AgentSetup = (agentCtx, agent) => {
@@ -1057,35 +987,10 @@ export class OneBotClient {
         `onebot: session workspace unavailable: ${error instanceof Error ? error.message : String(error)}`
       )
     }
-    // An archived conversation is rejected by the host's archived-session gate
-    // before any model step, so a message that continues a stored conversation
-    // must restore it first. A delete leaves the id archived while its log is
-    // gone; that mark may not be lifted before a log exists again, because it
-    // would show the deleted row as a headless slot. The create below reuses
-    // the same id, so the lift happens right after it succeeds.
-    if (exists) {
-      try {
-        await unarchiveSessionFromSidebar(this.ctx, sessionId)
-        this.trace(`open ${key}: archive mark cleared`)
-      } catch (error) {
-        this.warnVisible(
-          `onebot: failed to restore the session in the workspace: ${error instanceof Error ? error.message : String(error)}`
-        )
-      }
-    } else {
-      this.trace(`open ${key}: no stored conversation, the archive mark is lifted once created`)
-    }
-    // Opening the stored log can fail even though the host still lists the id:
-    // a delete removes the file first and the archive mark later, so a resume
-    // meets a missing log and a create meets an archived id. A delete can also
-    // leave the id itself taken by an Agent the host never tore down, and then
-    // every create under it is refused with "already exists". The conversation
-    // must still answer, so a failed open rebuilds the log under the same id,
-    // then under successive `~n` ids, instead of letting the message disappear.
     let recreated = !exists
     let handle: AgentHandle | undefined
     try {
-      this.trace(`open ${key}: ${exists ? "resuming" : "creating"}`)
+      this.trace(`open ${key}: ${exists ? "resuming" : "creating"} ${id}`)
       handle = exists
         ? await this.ctx.agents.resume({ resumeSessionId: sessionId, ...options })
         : await this.ctx.agents.create({ sessionId, meta: { cwd }, ...options })
@@ -1094,27 +999,16 @@ export class OneBotClient {
       this.warnVisible(
         `onebot: ${exists ? "resume" : "create"} failed for ${sessionId}: ${
           error instanceof Error ? error.message : String(error)
-        }; rebuilding the conversation`
+        }; opening a fresh conversation`
       )
-      // A rebuilt log is a new conversation, so it starts in the workspace
-      // directory even when the failed open was a resume of the old path.
       if (workspace !== undefined) cwd = sessionWorkspaceDirectory()
       recreated = true
       let lastError: unknown = error
-      for (let counter = 0; counter < 5 && handle === undefined; counter += 1) {
-        const candidate = counter === 0 ? id : `${key}~${counter}`
-        // The original id keeps its archive mark: that mark is what hides the
-        // deleted row. A rebuilt id is fresh, so only its own leftover mark
-        // (from an earlier rebuild of this chat) may need clearing.
-        if (counter > 0) {
-          try {
-            await unarchiveSessionFromSidebar(this.ctx, candidate)
-          } catch {
-            // The create below reports the failure that matters.
-          }
-        }
+      const baseSuffix = rebuiltSuffix(id) + 1
+      for (let offset = 0; offset < 5 && handle === undefined; offset += 1) {
+        const candidate = `${key}~${baseSuffix + offset}`
         try {
-          this.trace(`open ${key}: recreating as ${candidate}`)
+          this.trace(`open ${key}: creating fresh session ${candidate}`)
           handle = await this.ctx.agents.create({
             sessionId: SessionId(candidate),
             meta: { cwd },
@@ -1124,7 +1018,7 @@ export class OneBotClient {
           sessionId = SessionId(candidate)
         } catch (next) {
           lastError = next
-          this.trace(`open ${key}: ${candidate} is still taken; trying the next rebuilt id`)
+          this.trace(`open ${key}: ${candidate} is already taken; trying the next id`)
         }
       }
       if (handle === undefined) throw lastError
@@ -1133,24 +1027,8 @@ export class OneBotClient {
       await handle.dispose()
       throw new Error("onebot: client is stopped")
     }
-    // The log exists under `sessionId` now, so its archive mark can only hide
-    // this very conversation. Leaving it would silence the chat for good: the
-    // host's archived-session gate rejects the pre-step of an archived id, so
-    // every following turn ends as `blocked` before the model runs. A rebuilt
-    // `~n` id is lifted the same way; its own create already cleared it.
-    if (recreated) {
-      try {
-        await unarchiveSessionFromSidebar(this.ctx, sessionId)
-        this.trace(`open ${key}: archive mark lifted for the new conversation`)
-      } catch (error) {
-        this.warnVisible(
-          `onebot: failed to lift the archive mark of ${sessionId}: ${
-            error instanceof Error ? error.message : String(error)
-          }; every turn stays blocked until the session is restored`
-        )
-      }
-    }
     const entry: SessionEntry = {
+      sessionId: id,
       handle,
       sessionMemoryRef,
       ...(setupScope === undefined ? {} : { scope: setupScope })

@@ -391,14 +391,6 @@ export const FIELD_SPECS = [
     default: []
   },
   {
-    key: "commandResetRoles",
-    type: "strings",
-    kind: "roles",
-    group: "commands",
-    options: COMMAND_ROLES,
-    default: ["systemAdmin"]
-  },
-  {
     key: "commandNewRoles",
     type: "strings",
     kind: "roles",

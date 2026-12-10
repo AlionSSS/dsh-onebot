@@ -431,12 +431,8 @@ export function SessionAdmin(props: {
       return
     }
     setConfirm(undefined)
-    setNotice({ tone: 'ok', text: t(`${pending.action}Done`) })
+    setNotice({ tone: 'ok', text: t('sessionNewDone') })
     await refresh()
-    if (viewing === pending.id) {
-      if (pending.action === 'reset') await loadHistory(pending.id)
-      else closeDetail()
-    }
   }
 
   const sessions: readonly OneBotSessionSummary[] =
@@ -453,12 +449,6 @@ export function SessionAdmin(props: {
       : sessions.find((session: OneBotSessionSummary) => session.id === confirm.id)
   const pendingTarget =
     pendingSession === undefined ? (confirm?.id ?? '') : targetLabel(pendingSession, t)
-  const confirmPrefix =
-    confirm?.action === 'reset'
-      ? 'sessionConfirmReset'
-      : confirm?.action === 'new'
-        ? 'sessionConfirmNew'
-        : 'sessionConfirmDelete'
 
   if (!open) return null
 
@@ -510,7 +500,11 @@ export function SessionAdmin(props: {
                     </span>
                     <span style={local.badge(session.live)}>
                       <span style={local.badgeDot(session.live)} />
-                      {session.live ? t('sessionLive') : t('sessionStored')}
+                      {session.archived
+                        ? t('sessionArchived')
+                        : session.live
+                          ? t('sessionLive')
+                          : t('sessionStored')}
                     </span>
                     <span style={local.robot}>
                       {t('sessionBotId')} {session.selfId}
@@ -528,43 +522,25 @@ export function SessionAdmin(props: {
                     <ui.Button variant="outline" onClick={() => void loadHistory(session.id)}>
                       {t('sessionView')}
                     </ui.Button>
-                    <ui.Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setNotice(undefined)
-                        setConfirm({ id: session.id, action: 'reset' })
-                      }}
-                    >
-                      {t('sessionReset')}
-                    </ui.Button>
-                    <ui.Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setNotice(undefined)
-                        setConfirm({ id: session.id, action: 'new' })
-                      }}
-                    >
-                      {t('sessionNew')}
-                    </ui.Button>
-                    <ui.Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setNotice(undefined)
-                        setConfirm({ id: session.id, action: 'delete' })
-                      }}
-                    >
-                      {t('sessionDelete')}
-                    </ui.Button>
+                    {!session.archived ? (
+                      <ui.Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setNotice(undefined)
+                          setConfirm({ id: session.id, action: 'new' })
+                        }}
+                      >
+                        {t('sessionNew')}
+                      </ui.Button>
+                    ) : null}
                   </div>
                 </div>
                 {confirm?.id === session.id ? (
                   <div style={local.confirm}>
-                    <p style={local.confirmTitle}>{t(`${confirmPrefix}Title`)}</p>
+                    <p style={local.confirmTitle}>{t('sessionConfirmNewTitle')}</p>
                     <p style={local.confirmBody}>
-                      {t(`${confirmPrefix}Body`, { target: pendingTarget })}
+                      {t('sessionConfirmNewBody', { target: pendingTarget })}
                     </p>
                     <div style={local.confirmActions}>
                       <ui.Button

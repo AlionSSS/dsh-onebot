@@ -1,76 +1,33 @@
 import assert from "node:assert/strict"
+import { once } from "node:events"
 import { mkdtemp, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { Context } from "@deepseek-ai/cordis"
+import { WebSocketServer } from "ws"
+import * as plugin from "../lib/index.js"
 import {
   archiveSessionFromSidebar,
   attachMissingSessions,
   attachSessionToWorkspace,
   detachOrphanedSessions,
-  escapeSessionDirectory,
-  restoreArchivedSessions,
-  sessionControlOf,
-  unarchiveSessionFromSidebar
+  sessionControlOf
 } from "../lib/index.js"
 
-void test("sessionControlOf accepts only the two maintenance verbs", () => {
-  assert.equal(sessionControlOf("/reset"), "reset")
+void test("sessionControlOf accepts only /new", () => {
   assert.equal(sessionControlOf("  /NEW  "), "new")
-  assert.equal(sessionControlOf("/reset now"), undefined)
-  assert.equal(sessionControlOf("/resetall"), undefined)
+  assert.equal(sessionControlOf("/new"), "new")
+  assert.equal(sessionControlOf("/reset"), undefined)
+  assert.equal(sessionControlOf("/new now"), undefined)
+  assert.equal(sessionControlOf("/newall"), undefined)
   assert.equal(sessionControlOf("/"), undefined)
-  assert.equal(sessionControlOf("reset"), undefined)
+  assert.equal(sessionControlOf("new"), undefined)
   // The memory namespace stays with the host plugin.
   assert.equal(sessionControlOf("/imem reset"), undefined)
 })
 
-void test("escapeSessionDirectory mirrors the stored layout", () => {
-  assert.equal(
-    escapeSessionDirectory("onebot:42:onebot-v11:group:8:-:-"),
-    "onebot~003A42~003Aonebot-v11~003Agroup~003A8~003A-~003A-"
-  )
-  assert.equal(escapeSessionDirectory("plain-id_1.2"), "plain-id_1.2")
-})
-
-void test("an archived mark is lifted only for a conversation storage still holds", async () => {
-  const archived = [
-    "onebot:42:onebot-v11:group:8:-:-",
-    "onebot:42:onebot-v11:private:-:-:7",
-    "session-abc"
-  ]
-  const lifted = []
-  const warnings = []
-  const registry = {
-    get archivedSessionIds() {
-      return [...archived]
-    },
-    async create() {
-      throw new Error("a lift must not resolve the workspace")
-    },
-    async archiveSession() {},
-    async unarchiveSession(sessionId) {
-      if (sessionId === "onebot:42:onebot-v11:private:-:-:7") throw new Error("refused")
-      lifted.push(sessionId)
-    }
-  }
-  const ctx = { get: (name) => (name === "workspaceRegistry" ? registry : undefined) }
-  const count = await restoreArchivedSessions(
-    ctx,
-    [
-      { id: "onebot:42:onebot-v11:group:8:-:-" },
-      { id: "onebot:42:onebot-v11:private:-:-:7" },
-      { id: "session-abc" }
-    ],
-    (message) => warnings.push(message)
-  )
-  assert.equal(count, 1)
-  assert.deepEqual(lifted, ["onebot:42:onebot-v11:group:8:-:-"])
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /could not lift the archive mark of onebot:42:onebot-v11:private:-:-:7/)
-})
-
-void test("a deleted session is archived instead of detached", async () => {
+void test("archiveSessionFromSidebar delegates to workspaceRegistry with stopActivity", async () => {
   const calls = []
   const registry = {
     async create() {
@@ -79,16 +36,12 @@ void test("a deleted session is archived instead of detached", async () => {
     async archiveSession(sessionId, options) {
       calls.push({ archived: sessionId, options })
     },
-    async unarchiveSession(sessionId) {
-      calls.push({ unarchived: sessionId })
-    }
+    async unarchiveSession() {}
   }
   const ctx = { get: (name) => (name === "workspaceRegistry" ? registry : undefined) }
   await archiveSessionFromSidebar(ctx, "onebot:42:onebot-v11:group:8:-:-")
-  await unarchiveSessionFromSidebar(ctx, "onebot:42:onebot-v11:group:8:-:-")
   assert.deepEqual(calls, [
-    { archived: "onebot:42:onebot-v11:group:8:-:-", options: { stopActivity: true } },
-    { unarchived: "onebot:42:onebot-v11:group:8:-:-" }
+    { archived: "onebot:42:onebot-v11:group:8:-:-", options: { stopActivity: true } }
   ])
 })
 
@@ -154,10 +107,12 @@ void test("startup regrouping attaches only stored conversations under the works
       [
         { id: "onebot:42:onebot-v11:group:8:-:-", cwd: join(home, "onebot") },
         { id: "onebot:42:onebot-v11:private:-:-:7", cwd: join(home, "onebot") },
+        { id: "onebot:42:onebot-v11:private:-:-:9", cwd: join(home, "onebot") },
         { id: "onebot:42:onebot-v11:private:-:-:8", cwd: join(home, "somewhere-else") },
         { id: "session-abc", cwd: join(home, "onebot") }
       ],
-      (message) => warnings.push(message)
+      (message) => warnings.push(message),
+      new Set(["onebot:42:onebot-v11:private:-:-:9"])
     )
     assert.equal(attached, 1)
     assert.deepEqual(calls, ["onebot:42:onebot-v11:private:-:-:7"])
@@ -230,4 +185,162 @@ void test("startup drops the workspace rows whose conversation is gone", async (
     { detach: "onebot:42:onebot-v11:private:-:-:7" }
   ])
   assert.deepEqual(members, ["onebot:42:onebot-v11:private:-:-:7~1", "session-abc"])
+})
+
+void test("/new archives the current conversation and the next message opens a derived id", async (t) => {
+  const ctx = new Context()
+  const upstream = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    upstream.close()
+  })
+  await once(upstream, "listening")
+
+  const createdIds = []
+  const stored = []
+  const archived = []
+  const sentReplies = []
+
+  ctx.provide("agentDefaultModel", {
+    currentSelection: () => ({ provider: "test", model: "test" })
+  })
+  ctx.provide("systemPrompt", {})
+  ctx.provide("tools", {})
+  ctx.provide("attachments", {
+    imageLimits: {
+      maxImagesPerMessage: 4,
+      maxImageBytes: 1024 * 1024,
+      maxMessageImageBytes: 4 * 1024 * 1024
+    },
+    async validateImage() {},
+    async saveImage() {
+      return { attachmentId: "sha256:test", mediaType: "image/png", width: 1, height: 1, bytes: 1 }
+    }
+  })
+  ctx.provide("webServer", { register() { return () => {} } })
+  ctx.provide("sessionPersistence", {
+    async list() {
+      return stored.map((id, index) => ({
+        header: { id, createdAt: 1000 + index },
+        eventCount: 1,
+        sizeBytes: 64
+      }))
+    }
+  })
+  ctx.provide("workspaceRegistry", {
+    get archivedSessionIds() {
+      return [...archived]
+    },
+    async create() {
+      return {
+        sessionIds: [],
+        async attachSession() {},
+        async detachSession() {}
+      }
+    },
+    async archiveSession(sessionId) {
+      if (!archived.includes(sessionId)) archived.push(sessionId)
+    },
+    async unarchiveSession() {
+      throw new Error("archived sessions must not be unarchived")
+    }
+  })
+  ctx.provide("agents", {
+    async create(options) {
+      const id = String(options.sessionId)
+      createdIds.push(id)
+      stored.push(id)
+      let events = []
+      const agentCtx = new Context()
+      agentCtx.provide("systemPrompt", { context() {}, section() {} })
+      agentCtx.provide("tools", { register() { return () => {} } })
+      options.setup(agentCtx)
+      return {
+        agent: {
+          get session() {
+            return { seq: events.length, snapshotEvents: () => events }
+          },
+          async whenIdle() {},
+          followup() {
+            events = [
+              ...events,
+              {
+                type: "assistant/message",
+                seq: events.length + 1,
+                data: { message: { content: [{ type: "text", text: `reply:${id}` }] } }
+              }
+            ]
+          }
+        },
+        async dispose() {}
+      }
+    }
+  })
+
+  const { port } = upstream.address()
+  let socket
+  const replyWaiters = []
+  const connected = new Promise((resolve) => {
+    upstream.once("connection", (ws) => {
+      socket = ws
+      ws.on("message", (raw) => {
+        const frame = JSON.parse(Buffer.from(raw).toString("utf8"))
+        if (frame.action === "send_private_msg") {
+          const text = frame.params.message.map((segment) => segment.data.text).join("")
+          sentReplies.push(text)
+          ws.send(
+            JSON.stringify({
+              status: "ok",
+              retcode: 0,
+              data: { message_id: 900 + sentReplies.length },
+              echo: frame.echo
+            })
+          )
+          replyWaiters.shift()?.(text)
+        }
+      })
+      resolve()
+    })
+  })
+
+  ctx.plugin(plugin, {
+    transport: "forward-ws",
+    url: `ws://127.0.0.1:${port}`,
+    respondToPrivate: true,
+    respondToGroup: false,
+    commandGovernance: true
+  })
+  await connected
+
+  const sendMessage = (messageId, text) => {
+    const waiter = new Promise((resolve) => replyWaiters.push(resolve))
+    socket.send(
+      JSON.stringify({
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        self_id: 42,
+        user_id: 7,
+        message_id: messageId,
+        raw_message: text,
+        message: [{ type: "text", data: { text } }],
+        time: 1700000000 + messageId
+      })
+    )
+    return waiter
+  }
+
+  const firstReply = await sendMessage(1, "hello")
+  assert.equal(firstReply, "reply:onebot:42:onebot-v11:private:-:-:7")
+
+  const newReply = await sendMessage(2, "/new")
+  assert.match(newReply, /已归档/)
+  assert.deepEqual(archived, ["onebot:42:onebot-v11:private:-:-:7"])
+
+  const secondReply = await sendMessage(3, "again")
+  assert.equal(secondReply, "reply:onebot:42:onebot-v11:private:-:-:7~1")
+  assert.deepEqual(createdIds, [
+    "onebot:42:onebot-v11:private:-:-:7",
+    "onebot:42:onebot-v11:private:-:-:7~1"
+  ])
 })

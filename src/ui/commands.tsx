@@ -3,10 +3,7 @@ import { COMMAND_ROLES } from '../config/fields'
 import { styles } from './styles'
 
 /** Adapter-owned commands, each with the configuration key holding its roles. */
-const COMMANDS = [
-  { usage: '/reset', hint: 'commandResetHint', key: 'commandResetRoles' },
-  { usage: '/new', hint: 'commandNewHint', key: 'commandNewRoles' }
-] as const
+const COMMANDS = [{ usage: '/new', hint: 'commandNewHint', key: 'commandNewRoles' }] as const
 
 /** Locale keys for one role checkbox. */
 const ROLE_COPY: Readonly<Record<string, { readonly label: string; readonly hint: string }>> = {

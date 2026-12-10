@@ -26,6 +26,8 @@ export interface OneBotSessionSummary extends OneBotSessionTarget {
   readonly sizeBytes?: number
   /** True while this process still holds the conversation in memory. */
   readonly live: boolean
+  /** True when the host's workspace registry has archived this conversation. */
+  readonly archived: boolean
 }
 
 export interface OneBotSessionList {
@@ -48,13 +50,12 @@ export interface OneBotSessionHistory {
   readonly nextBefore?: number
 }
 
-/** A destructive action the administrator can apply to one session. */
-export type OneBotSessionAdminAction = "reset" | "new" | "delete"
+/** An action the administrator can apply to one session. */
+export type OneBotSessionAdminAction = "new"
 
 export interface OneBotSessionActionResult {
   readonly action: OneBotSessionAdminAction
-  readonly removed: boolean
-  readonly archivedTo?: string
+  readonly archived: boolean
 }
 
 /**

@@ -35,18 +35,14 @@ Select-String -Path "$env:LOCALAPPDATA\isla-memory\m6-live\logs\runtime-*.err.lo
 | --- | --- |
 | `ingress <group N\|private N> msg=<id>` | 消息已进入适配器。没有这一行说明消息没到 DSH |
 | `dropped <chat> msg=<id>: <原因>` | 被规则拦下：聊天不在允许范围、发送者没有该命令的权限、重复 id、空消息体等 |
-| `open <session id>: listing the stored conversations` / `stored=<bool>` | 开始解析该聊天续哪个会话；`stored=true` 走 resume，`false` 走 create。`stored=false as <id>` 表示沿用此前重建出的派生 id |
-| `open <session id>: archive mark cleared` / `no stored conversation, the archive mark is lifted once created` | 归档标记只在存储里仍有该会话时于打开前清除；已删除的会话先保留标记，避免空槽位重新出现，等 create 成功后再清（见下一行） |
-| `open <session id>: archive mark lifted for the new conversation` | 新建日志后清掉残留的归档标记。宿主对已归档 id 会在首个模型步骤前直接拒绝，标记不清就会一直沉默 |
-| `open <session id>: adopted the live agent of the stored conversation` / `a live agent outlived its deleted session; opening a new one` | 借用宿主已打开的同 id Agent 前，先确认存储仍拥有该会话 |
-| `open <session id>: resuming` / `creating` / `resumed` / `created` | 打开存储日志。停在 `creating` 而没有 `created`，就是 `agents.create` 失败 |
-| `open <session id>: recreating as <id>` / `<id> is still taken; trying the next rebuilt id` | 打开失败后的就地重建，必要时换 `~n` 派生 id |
-| `open <session id>: attaching to the workspace (recreated=<bool>)` / `attached=<bool>` | 重建后重新归组，`attached=false` 表示 cwd 没对上 |
+| `open <session id>: listing the stored conversations` / `stored=<bool>` | 开始解析该聊天续哪个会话（跳过已归档会话）；`stored=true` 走 resume，`false` 在规范 id 或下一个 `~n` 派生 id 上 create |
+| `open <session id>: adopted the live agent of the stored conversation` / `a live agent owns <id>; opening a fresh id if needed` | 借用宿主已打开的同 id Agent 前，先确认存储仍拥有该未归档会话 |
+| `open <session id>: resuming <id>` / `creating <id>` / `resumed` / `created` | 打开存储日志。停在 `creating` 而没有 `created`，就是 `agents.create` 失败 |
+| `open <session id>: creating fresh session <id>` / `<id> is already taken; trying the next id` | 打开失败后顺延下一个 `~n` 派生 id 创建新会话 |
+| `open <session id>: attaching to the workspace (recreated=<bool>)` / `attached=<bool>` | 新建或恢复后归组，`attached=false` 表示 cwd 没对上 |
 | `startup: <N> stored conversation(s), <M> workspace member(s)` | 启动自愈的输入规模。M 是宿主索引到的成员数，没有日志的槽位已被过滤在外 |
-| `startup: dropped <N> deleted row(s) from the workspace` | 启动时对「有槽位、无存储」的 OneBot 行做归档隐藏；只有索引仍返回该行时才会命中 |
-| `startup: lifted <N> stale archive mark(s)` | 启动时清掉「有存储、却仍带归档标记」的会话。这类标记是删除后重建遗留的，留着会让该会话永远被宿主的归档门拒绝 |
-| `control <session id>: dropped the deleted row from the workspace` | 删除会话后摘掉其工作区槽位 |
-| `failed to recreate the empty session <id> after reset: <error>` / `control <id>: hid the row left without a stored log` | 重置删掉日志后没能重建同 id 的空会话（宿主网页端仍开着该会话时会持有写租约），于是把失去存储的旧行归档隐藏，下一条消息在规范 id 上开新会话 |
+| `startup: dropped <N> deleted row(s) from the workspace` | 启动时对「有槽位、无存储」的 OneBot 行做归档隐藏（例如停机后手动删过日志目录） |
+| `control <session id>: archived the session` | 通过 `/new` 或设置页执行原生归档，隐藏旧行并让下一条消息切到新派生 id |
 | `turn <chat>: followup` / `agent idle` / `sending the reply` | 一个回合的三个阶段。停在 `followup` 之后的第一个缺口，就是断点 |
 | `turn <chat>: the host blocked the turn before its first model step ...` | 宿主在模型请求前就拒绝了本回合（会话被归档、或父会话被取消）。它会和「模型没输出」一样没有文本，但重发消息不会好
 | `turn <chat>: no assistant text, nothing to send` | 回合结束但没有模型文本。配合事件流看是模型没输出，还是 Agent 已停泊 |

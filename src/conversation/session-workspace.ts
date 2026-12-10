@@ -71,11 +71,9 @@ export async function ensureSessionWorkspace(ctx: Context): Promise<SessionWorks
 }
 
 /**
- * Hide a conversation deleted from the settings page in the host's session
- * list. Removing the stored directory is not enough: the workspace row is
- * drawn from the session list, and detaching only moves it to "ungrouped".
- * The registry's archive set is the switch that hides it, matching the host's
- * own archive action. Best effort when the host has no workspace UI.
+ * Archive a conversation in the host's workspace registry. Archiving hides the
+ * row from the sidebar and stops active turns on it while leaving the immutable
+ * session log intact. Best effort when the host has no workspace UI.
  */
 export async function archiveSessionFromSidebar(ctx: Context, sessionId: string): Promise<void> {
   const registry = ctx.get("workspaceRegistry")
@@ -139,7 +137,8 @@ export interface StoredConversation {
 export async function attachMissingSessions(
   workspace: SessionWorkspace | undefined,
   sessions: readonly StoredConversation[],
-  warn: (message: string) => void
+  warn: (message: string) => void,
+  archivedIds: ReadonlySet<string> = new Set()
 ): Promise<number> {
   if (workspace === undefined) return 0
   const directory = await canonicalDirectory(sessionWorkspaceDirectory())
@@ -147,7 +146,8 @@ export async function attachMissingSessions(
   const member = new Set(workspace.sessionIds ?? [])
   let attached = 0
   for (const session of sessions) {
-    if (member.has(session.id) || !session.id.startsWith(sessionPrefix)) continue
+    if (member.has(session.id) || archivedIds.has(session.id) || !session.id.startsWith(sessionPrefix))
+      continue
     if (session.cwd === undefined) continue
     if ((await canonicalDirectory(session.cwd)) !== directory) continue
     try {
@@ -208,78 +208,10 @@ export async function detachOrphanedSessions(
   return dropped
 }
 
-/**
- * Lift archive marks a deleted predecessor left on a conversation that exists.
- *
- * A delete archives the id and removes its log, so the mark is right then: it
- * hides a row with nothing behind it. When a later message recreates the log
- * under that same id, the mark outlives its reason and turns into silence — the
- * host's archived-session gate rejects the pre-step of an archived id, so every
- * turn ends as `blocked` before the model runs. Storage is the proof that the
- * row is a live conversation again, and the start of a process is when the
- * store is authoritative, so that is where the mark is reconciled.
- *
- * @param ctx - Host context carrying the workspace registry.
- * @param sessions - Stored session headers that exist.
- * @param warn - Sink for a mark that could not be lifted.
- * @returns Number of marks lifted.
- */
-export async function restoreArchivedSessions(
-  ctx: Context,
-  sessions: readonly StoredConversation[],
-  warn: (message: string) => void
-): Promise<number> {
-  const registry = ctx.get("workspaceRegistry")
-  if (registry === undefined) return 0
-  // The archive set lives behind the registry's loaded state; a read that fails
-  // must not take the rest of the startup regrouping with it.
-  let archived: readonly string[] | undefined
-  try {
-    archived = registry.archivedSessionIds
-  } catch (error) {
-    warn(
-      `onebot: could not read the archive set: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    )
-    return 0
-  }
-  if (archived === undefined) return 0
-  const marks = new Set<string>(archived)
-  let lifted = 0
-  for (const session of sessions) {
-    if (!session.id.startsWith(sessionPrefix) || !marks.has(session.id)) continue
-    try {
-      await registry.unarchiveSession(session.id)
-      lifted += 1
-    } catch (error) {
-      warn(
-        `onebot: could not lift the archive mark of ${session.id}: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-    }
-  }
-  return lifted
-}
-
 async function canonicalDirectory(path: string): Promise<string | undefined> {
   try {
     return await realpath(path)
   } catch {
     return undefined
   }
-}
-
-/**
- * Restore the id of a conversation that comes back after deletion, so a new
- * session reusing the same deterministic id is visible under its workspace
- * again instead of staying archived.
- */
-export async function unarchiveSessionFromSidebar(
-  ctx: Context,
-  sessionId: string
-): Promise<void> {
-  const registry = ctx.get("workspaceRegistry")
-  await registry?.unarchiveSession(sessionId)
 }
