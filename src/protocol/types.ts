@@ -87,6 +87,13 @@ export interface OneBotInteraction {
   openTurn?(
     event: Readonly<Record<string, unknown>>
   ): Promise<OneBotTurn | undefined>
+  /**
+   * Session-level static context injected into the system prompt once on the
+   * first user message after a new session, reset, or compaction.
+   */
+  sessionContext?(
+    event: Readonly<Record<string, unknown>>
+  ): Promise<string | undefined>
 }
 
 declare module "@deepseek-ai/cordis" {

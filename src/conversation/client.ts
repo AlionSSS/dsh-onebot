@@ -101,6 +101,12 @@ interface SessionEntry {
   adopted?: boolean
   /** The allowlist mask was applied to this agent scope. */
   restricted?: boolean
+  /** Pinned session-level memory text rendered in the `onebot:session-memory` system prompt section. */
+  sessionMemoryRef?: { current: string }
+  /** Whether `sessionContext` has been lazily fetched for the current session lifecycle. */
+  sessionMemoryLoaded?: boolean
+  /** Latest `compaction/end` seq observed when `sessionMemoryRef` was populated. */
+  sessionMemoryCompactionSeq?: number
 }
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -143,6 +149,22 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
     if (text !== "") return text
   }
   return undefined
+}
+
+/** Return the latest `compaction/end` sequence number in the session log, or `-1` if none. */
+function latestCompactionSeq(agent: AgentHandle["agent"]): number {
+  const session = agent.session as
+    | { snapshotEvents?: (from?: number) => readonly { readonly type: string; readonly seq?: number }[] }
+    | undefined
+  const events = session?.snapshotEvents?.(0)
+  if (events === undefined) return -1
+  for (let index = events.length - 1; index >= 0; index--) {
+    const item = events[index]
+    if (item.type === "compaction/end") {
+      return typeof item.seq === "number" ? item.seq : index
+    }
+  }
+  return -1
 }
 
 /**
@@ -567,7 +589,7 @@ export class OneBotClient {
         if (this.stopped) return
         if (turn !== undefined && (turn.invalidated?.aborted || this.ctx.get("onebotInteraction") !== hooks))
           return
-        await this.run(await this.session(key, event), event, bodyText, sources, turn, history, quoted)
+        await this.run(await this.session(key, event), event, observed, bodyText, sources, turn, history, quoted)
       } finally {
         if (turn !== undefined) this.closeTurn(turn)
       }
@@ -908,6 +930,7 @@ export class OneBotClient {
     if (live !== undefined)
       this.trace(`open ${key}: a live agent outlived its deleted session; opening a new one`)
     let setupScope: Context | undefined
+    const sessionMemoryRef = { current: "" }
     const setup: AgentSetup = (agentCtx, agent) => {
       setupScope = agentCtx
       // A host with a mutable route pins the configured model itself, so the reference
@@ -937,6 +960,12 @@ export class OneBotClient {
         name: "onebot:message-source",
         order: 10202,
         text: () => this.briefing(event),
+        interpolate: false
+      })
+      agentCtx.systemPrompt.section({
+        name: "onebot:session-memory",
+        order: 10203,
+        text: () => sessionMemoryRef.current,
         interpolate: false
       })
       // Read on every assembly, so toggling the switch applies from the next
@@ -1063,7 +1092,11 @@ export class OneBotClient {
         )
       }
     }
-    const entry: SessionEntry = { handle, ...(setupScope === undefined ? {} : { scope: setupScope }) }
+    const entry: SessionEntry = {
+      handle,
+      sessionMemoryRef,
+      ...(setupScope === undefined ? {} : { scope: setupScope })
+    }
     this.sessions.set(key, entry)
     this.titleSession(key, entry)
     if (workspace !== undefined) {
@@ -1242,6 +1275,7 @@ export class OneBotClient {
   private async run(
     entry: SessionEntry,
     event: OneBotMessageEvent,
+    observed: Readonly<Record<string, unknown>>,
     text: string,
     imageSources: string[],
     turn?: OneBotTurn,
@@ -1257,6 +1291,24 @@ export class OneBotClient {
     await agent.whenIdle()
     if (this.stopped) throw new Error("onebot: client is stopped")
     if (invalidated?.aborted) return
+    const hooks = this.interactionService()
+    const compactionSeq = latestCompactionSeq(agent)
+    if (hooks?.sessionContext === undefined) {
+      if (entry.sessionMemoryRef !== undefined) entry.sessionMemoryRef.current = ""
+      entry.sessionMemoryLoaded = false
+    } else if (!entry.sessionMemoryLoaded || compactionSeq > (entry.sessionMemoryCompactionSeq ?? -1)) {
+      try {
+        const next = await hooks.sessionContext(observed)
+        if (this.stopped || invalidated?.aborted) return
+        if (entry.sessionMemoryRef !== undefined) entry.sessionMemoryRef.current = next?.trim() ?? ""
+        entry.sessionMemoryLoaded = true
+        entry.sessionMemoryCompactionSeq = compactionSeq
+      } catch (error) {
+        this.ctx.logger.warn(
+          `onebot: session context unavailable: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
     // A resumed session keeps the route its recorded request headers folded into the
     // session projection, so saving a new model never reaches an old conversation on
     // its own. Pin the configured route before the turn starts: the step that follows
