@@ -24,7 +24,7 @@
 - 群聊：`groupMentionOnly` 为真时，只响应 @ 机器人、引用机器人已发出的消息、命中 `groupKeywords`（不区分大小写）或带 `commandPrefix` 的消息；为假时响应全部群消息。
 - 同一 `message_id` 只处理一次。
 
-宿主记忆插件的命令固定为 `/imem`：群聊中必须 @ 机器人，私聊不需要 @。命令识别与执行由宿主插件通过 `onebotInteraction` 提供。
+宿主记忆插件的命令固定为 `/imem`：群聊中必须 @ 机器人，私聊不需要 @。命令识别与执行由宿主插件通过 `onebotPipeline.useCommand` 注册，结果经控制面直发，不走对话出站链。
 
 ## 会话模型
 
@@ -67,7 +67,7 @@
 - 群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。
 - `mentionReplies` 开启后，群聊回复会在引用段之后、正文之前 @ 触发它的成员；私聊始终不 @。@ 段的 ID 由 OneBot 实现决定，`all`、空值与机器人自己会被丢弃。
 - `modelMentions` 开启后（默认开启），群聊正文里的 `[at:用户ID]` 会被转成真正的 @，标记本身从正文移除；关闭后标记仍会被移除，但不会产生 @。私聊不解析，标记保持原样。这里只做格式校验（非空 ID、无空白或控制字符、最多 5 个、拒绝 `all` 和机器人自己），不校验账号是否存在或是否在群。
-- 宿主插件可通过 `onebot/reply` 钩子改写文本、追加图片、增减 `draft.mentions` 或调整引用；`[at:ID]` 在钩子执行完后统一解析。
+- 宿主插件可通过 `onebotPipeline.useOutbound`（`stage: "transform"`）改写文本、追加图片、增减 `payload.mentions` 或调整引用；`[at:ID]` 在 `format` 阶段统一解析。控制面命令回执不走此出站链。
 - 开启 `segmentedReply` 后，最终文本按 `segmentedReplyPattern` 拆分为多条消息。默认按句号、问号、感叹号、波浪号、省略号分段；只有字数小于 `segmentedReplyMaxChars` 的回复才分段。
 - 引用与 @ 只出现在第一段；相邻两段之间随机等待 `segmentedReplyMinInterval`–`segmentedReplyMaxInterval` 毫秒；等待期间轮次被作废会立即停止后续分段。
 - 图片跟随最后一段发出；会话管理命令的回复不分段。
@@ -90,6 +90,6 @@
 
 - 只识别消息文本；@ 与引用段会被剥离后再判断。
 - 私聊完全放行；群聊中需要 @ 机器人，且发送者要命中该命令的角色多选框：群主、群管理或系统管理员。权限角色在设置页「命令」分组配置，默认只允许系统管理员（`commandAdminIds` 中的账号）。
-- 角色与 `commandAdminIds` 只约束适配器自带的 `/new`。宿主插件通过 `onebotInteraction` 提供的命令（如 `/imem`）由该插件自行鉴权，适配器只检查回复开关、群聊 @ 前置与去重。
+- 角色与 `commandAdminIds` 只约束适配器自带的 `/new`。宿主插件通过 `onebotPipeline.useCommand` 注册的命令（如 `/imem`）由该插件自行鉴权，适配器统一检查回复开关、好友私聊/群聊、群聊 @ 前置与去重。
 
 有 session persistence 时，恢复会话前会读取 `list()` 返回快照的 `header.id` 并过滤 `archivedSessionIds`，精确续接最新未归档会话；若所有旧会话均已归档，则在下一个 `~n` 派生 id 上创建新会话。

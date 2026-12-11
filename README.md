@@ -13,7 +13,7 @@
 - **图片处理**：入站图片做 SSRF 防护，保存为 durable ref，并生成可直接打开的本地副本。
 - **回复控制**：私聊/群开关、用户与群黑白名单、@ 与引用唤醒。
 - **设置面板**：连接状态、分组配置、模型下拉与会话管理都在侧边栏的「OneBot」面板中完成。
-- **可扩展**：提供 `onebot/reply` 瀑布钩子、`onebotObserver` 与 `onebotInteraction` 三个同进程接口。
+- **可扩展**：提供统一的 `onebotPipeline`（Cordis `Service`），支持入站/出站 Pipeline、控制面命令、只读观测与会话级上下文注入。
 
 ## 安装
 
@@ -53,7 +53,7 @@ dsh plugin --profile web add dsh-onebot
 | ----------------------------------- | ---------------------------------------------------------------------------------- |
 | [配置参考](docs/configuration.md)   | 传输模式、全部配置项、配置示例、生效时机与设置页                                   |
 | [消息处理](docs/messaging.md)       | 触发与回复控制、会话模型、群聊上下文、引用与发送者提醒、回复与分段、图片、会话命令 |
-| [扩展接口](docs/extensions.md)      | `onebot/reply` 钩子、`onebotObserver`、`onebotInteraction`                         |
+| [扩展接口](docs/extensions.md)      | 统一 `onebotPipeline` 服务（观测、命令、入站/出站链、会话上下文）                 |
 | [故障排查](docs/troubleshooting.md) | 运行期日志、会话事件流、工作区记账、会话 id 复用与重建、OneBot HTTP 测试消息       |
 
 ## 开发

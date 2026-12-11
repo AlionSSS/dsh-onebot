@@ -220,8 +220,9 @@ await test("DSH settings update reconnects transport and an existing session res
   const confirmations = []
   const observed = new EventEmitter()
   const observerFiber = await ctx.plugin({
+    inject: ["onebotPipeline"],
     apply(pluginCtx) {
-      pluginCtx.provide("onebotObserver", {
+      pluginCtx.onebotPipeline.useObserver({
         onEvent(event) {
           events.push(structuredClone(event))
           if (event.message === "hello") {
@@ -424,11 +425,15 @@ await test("DSH settings update reconnects transport and an existing session res
     reply(request, ok(458))
   })
 
-  await t.test("reply hooks rewrite the text and append images", async () => {
-    const off = ctx.on("onebot/reply", (draft, event, next) => {
-      draft.text = `${draft.text}!`
-      draft.images.push("https://example.test/sticker.png")
-      return next()
+  await t.test("outbound transform handlers rewrite the text and append images", async () => {
+    const off = ctx.onebotPipeline.useOutbound({
+      name: "test:rewrite-and-image",
+      stage: "transform",
+      handle(_turnCtx, payload, next) {
+        payload.text = `${payload.text}!`
+        payload.images.push("https://example.test/sticker.png")
+        return next()
+      }
     })
     const request = await nextReply(400)
     assert.deepEqual(request.params.message, [
@@ -439,11 +444,15 @@ await test("DSH settings update reconnects transport and an existing session res
     off()
   })
 
-  await t.test("reply hooks may drop the text and send an image only", async () => {
-    const off = ctx.on("onebot/reply", (draft, event, next) => {
-      draft.text = "   "
-      draft.images.push("https://example.test/a.png", "https://example.test/a.png")
-      return next()
+  await t.test("outbound transform handlers may drop the text and send an image only", async () => {
+    const off = ctx.onebotPipeline.useOutbound({
+      name: "test:image-only",
+      stage: "transform",
+      handle(_turnCtx, payload, next) {
+        payload.text = "   "
+        payload.images.push("https://example.test/a.png", "https://example.test/a.png")
+        return next()
+      }
     })
     const request = await nextReply(450)
     assert.deepEqual(request.params.message, [
@@ -453,9 +462,13 @@ await test("DSH settings update reconnects transport and an existing session res
     off()
   })
 
-  await t.test("a throwing reply hook cannot swallow the message", async () => {
-    const off = ctx.on("onebot/reply", () => {
-      throw new Error("hook boom")
+  await t.test("a throwing outbound transform handler cannot swallow the message", async () => {
+    const off = ctx.onebotPipeline.useOutbound({
+      name: "test:throwing-transform",
+      stage: "transform",
+      handle() {
+        throw new Error("hook boom")
+      }
     })
     const request = await nextReply(451)
     assert.deepEqual(request.params.message, [{ type: "text", data: { text: "received" } }])
@@ -734,7 +747,7 @@ await test("DSH settings update reconnects transport and an existing session res
   })
 
   await t.test(
-    "host memory context and tools reach the turn when the interaction plugin is present",
+    "host memory context and tools reach the turn when an enrich handler is registered",
     async () => {
       const memoryTool = {
         name: "recall_memory",
@@ -744,13 +757,19 @@ await test("DSH settings update reconnects transport and an existing session res
         execute: async () => "ok"
       }
       const fiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
         apply(pluginCtx) {
-          pluginCtx.provide("onebotInteraction", {
-            openTurn: async () => ({
-              context: () => "MEMORY: persona hint",
-              tools: [memoryTool],
-              close() {}
-            })
+          pluginCtx.onebotPipeline.useInbound({
+            name: "test:memory-enrich",
+            stage: "enrich",
+            async handle(turnCtx, next) {
+              turnCtx.prompt.ephemeralBlocks.push({ type: "text", text: "\nMEMORY: persona hint" })
+              turnCtx.prompt.toolGroups.push({
+                plugin: "test-memory",
+                tools: [memoryTool]
+              })
+              await next()
+            }
           })
         }
       })
@@ -784,53 +803,74 @@ await test("DSH settings update reconnects transport and an existing session res
     }
   )
 
-  await t.test("a host command from an ordinary member is left to the host plugin", async () => {
-    const fiber = await ctx.plugin({
-      apply(pluginCtx) {
-        pluginCtx.provide("onebotInteraction", {
-          command(event) {
-            const text = Array.isArray(event.message)
-              ? event.message.map((segment) => segment.data?.text ?? "").join("")
-              : String(event.message)
-            return text.trim() === "/imem me" ? async () => "userId: 9" : undefined
-          }
-        })
-      }
-    })
-    const sent = once(newSocket, "message")
-    sendFrame({
-      post_type: "message",
-      message_type: "group",
-      sub_type: "normal",
-      self_id: 42,
-      group_id: 8,
-      user_id: 9,
-      message_id: 1001,
-      time: 50,
-      message: [
-        { type: "at", data: { qq: "42" } },
-        { type: "text", data: { text: " /imem me" } }
-      ],
-      sender: { user_id: 9, nickname: "新月", role: "member" }
-    })
-    const [raw] = await sent
-    const request = JSON.parse(raw.toString())
-    assert.equal(request.action, "send_group_msg")
-    assert.deepEqual(request.params.message, [{ type: "text", data: { text: "userId: 9" } }])
-    reply(request, ok(1001))
-    await fiber.dispose()
-  })
+  await t.test(
+    "a host command from an ordinary member bypasses outbound transform handlers",
+    async () => {
+      let outboundTouched = false
+      const offOutbound = ctx.onebotPipeline.useOutbound({
+        name: "test:must-not-touch-command",
+        stage: "transform",
+        handle(_turnCtx, payload, next) {
+          outboundTouched = true
+          payload.text = `${payload.text} [mutated]`
+          return next()
+        }
+      })
+      const fiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useCommand({
+            name: "test:imem",
+            execution: "preempt",
+            match(_event, rawEvent) {
+              const text = Array.isArray(rawEvent.message)
+                ? rawEvent.message.map((segment) => segment.data?.text ?? "").join("")
+                : String(rawEvent.message)
+              return text.trim() === "/imem me" ? async () => "userId: 9" : undefined
+            }
+          })
+        }
+      })
+      const sent = once(newSocket, "message")
+      sendFrame({
+        post_type: "message",
+        message_type: "group",
+        sub_type: "normal",
+        self_id: 42,
+        group_id: 8,
+        user_id: 9,
+        message_id: 1001,
+        time: 50,
+        message: [
+          { type: "at", data: { qq: "42" } },
+          { type: "text", data: { text: " /imem me" } }
+        ],
+        sender: { user_id: 9, nickname: "新月", role: "member" }
+      })
+      const [raw] = await sent
+      const request = JSON.parse(raw.toString())
+      assert.equal(request.action, "send_group_msg")
+      assert.deepEqual(request.params.message, [{ type: "text", data: { text: "userId: 9" } }])
+      assert.equal(outboundTouched, false)
+      reply(request, ok(1001))
+      await fiber.dispose()
+      offOutbound()
+    }
+  )
 
   await t.test(
     "a host command can return a merged-forward reply and falls back to plain text on failure",
     async () => {
       const fiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
         apply(pluginCtx) {
-          pluginCtx.provide("onebotInteraction", {
-            command(event) {
-              const text = Array.isArray(event.message)
-                ? event.message.map((segment) => segment.data?.text ?? "").join("")
-                : String(event.message)
+          pluginCtx.onebotPipeline.useCommand({
+            name: "test:imem-forward",
+            execution: "preempt",
+            match(_event, rawEvent) {
+              const text = Array.isArray(rawEvent.message)
+                ? rawEvent.message.map((segment) => segment.data?.text ?? "").join("")
+                : String(rawEvent.message)
               return text.trim() === "/imem me"
                 ? async () => ({
                     type: "forward",

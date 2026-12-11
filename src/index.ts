@@ -2,6 +2,7 @@ import { CONNECTION_FIELDS, connectionShape, reconnects } from "./config/connect
 import { registerOneBotStatusGateway } from "./gateway"
 import { createModelCatalogReader } from "./config/model-catalog"
 import { OneBotClient } from "./conversation/client"
+import { OneBotPipelineService } from "./pipeline/service"
 import { Config } from "./config/config"
 import type { Context, Volatile } from "@deepseek-ai/cordis"
 import type {} from "@deepseek-ai/cordis-plugin-loader"
@@ -26,15 +27,13 @@ export type {
   OneBotConnectionState,
   OneBotForwardNode,
   OneBotId,
-  OneBotInteraction,
+  OneBotLocaleLabel,
   OneBotObserver,
-  OneBotReplyDraft,
   OneBotSegment,
   OneBotSendConfirmation,
   OneBotStatus,
   OneBotTransportMode,
-  OneBotTransportStatus,
-  OneBotTurn
+  OneBotTransportStatus
 } from "./protocol/types"
 export { connectionShape, reconnects } from "./config/connection-fields"
 export {
@@ -149,6 +148,7 @@ export {
 
 export function apply(ctx: Context, config: Volatile<OneBotConfig>): void {
   const client = new OneBotClient(ctx, () => config.get())
+  new OneBotPipelineService(ctx, client.pipeline)
   let connection = connectionShape(config.get())
   ctx.on("loader/volatile-update", () => {
     const next = connectionShape(config.get())

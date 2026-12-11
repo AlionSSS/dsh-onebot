@@ -2,59 +2,85 @@
 
 [← 返回 README](../README.md)
 
-dsh-onebot 提供三个同进程扩展点，宿主插件可按需接入。它们都属于 DSH 内部接口，不改变 OneBot v11 数据与回执格式。
+dsh-onebot 通过统一的 Cordis `Service` —— **`onebotPipeline`** —— 对外提供同进程扩展能力。所有 `use*` 方法均通过调用方插件的 `Context.effect` 自动绑定生命周期，外部插件卸载或热重载时自动注销，不会泄漏或重复注册。
 
 ## 目录
 
-- [onebot/reply 瀑布钩子](#onebotreply-瀑布钩子)
-- [onebotObserver](#onebotobserver)
-- [onebotInteraction](#onebotinteraction)
+- [接入方式](#接入方式)
+- [useObserver（线缆级只读观测）](#useobserver线缆级只读观测)
+- [useCommand（控制面命令通道）](#usecommand控制面命令通道)
+- [useInbound（入站处理链）](#useinbound入站处理链)
+- [useOutbound（出站处理链）](#useoutbound出站处理链)
+- [useSessionContext（会话级静态上下文）](#usesessioncontext会话级静态上下文)
 
-## onebot/reply 瀑布钩子
-
-回复发出前会经过 `onebot/reply` 瀑布钩子。宿主插件拿到这一轮的 `draft`，改 `draft.text`、往 `draft.images` 里加图片地址、往 `draft.mentions` 里加用户 ID、或把 `draft.quote` 关掉，再调 `next()` 交给后面的监听者。
-
-```ts
-ctx.on('onebot/reply', (draft, event, next) => {
-  draft.text = `${draft.text}~`                          // 润色
-  draft.images.push('https://example.test/sticker.png')  // 追加表情
-  draft.mentions.push('10001')                           // 正文前 @ 某人（仅群聊）
-  return next()
-})
-```
-
-多个插件按注册顺序叠加；钩子抛错只记日志，回复照常发出。没有最终文本的轮次不会触发钩子，所以插件不能凭空发消息。图片最多 4 张，空白文本与重复地址会被丢弃；@ 最多 5 个，只保留非空且无空白的用户 ID，`all` 与机器人自己被丢弃，私聊回复不发送 @ 段。分段回复只有第一段带引用和 @。钩子执行完后，群聊正文里的 `[at:ID]` 会按 `modelMentions` 统一转成 mention，并从文本移除；私聊不解析。
-
-## onebotObserver
-
-可信的 DSH 插件可以在同一 Cordis 服务作用域中提供可选的 `onebotObserver`；不注册时适配器可独立运行。类型从 `dsh-onebot` 导出：
+## 接入方式
 
 ```ts
 import type { Context } from "@deepseek-ai/cordis"
-import type { OneBotObserver } from "dsh-onebot"
+import type {} from "dsh-onebot"
 
 export function apply(ctx: Context) {
-  const observer: OneBotObserver = {
-    onEvent(event) {
-      // Consume the decoded OneBot event here.
-    },
-    onSendConfirmed(confirmation) {
-      // Consume the adapter's confirmed send here.
-    }
-  }
-  ctx.provide("onebotObserver", observer)
+  ctx.inject(["onebotPipeline"], (pctx) => {
+    pctx.onebotPipeline.useObserver({ /* ... */ })
+    pctx.onebotPipeline.useCommand({ /* ... */ })
+    pctx.onebotPipeline.useInbound({ /* ... */ })
+    pctx.onebotPipeline.useOutbound({ /* ... */ })
+    pctx.onebotPipeline.useSessionContext({ /* ... */ })
+  })
 }
 ```
 
-- `onEvent` 收到通过解析校验的 JSON 对象副本。调用早于 Agent 的类型、名单、提及、前缀和去重过滤，因此也能看到未触发 Agent 的消息，以及 `group_recall`、`friend_recall` 等通知。字段不经 Agent 正文转换，也不是原始 JSON 字节。用于路由和撤回的顶层数字 ID 超出 JS 安全整数范围时会被拒绝，字符串 ID 原样保留。
-- `onSendConfirmed` 仅在本适配器的回复调用收到匹配的 API 成功响应（`status: "ok"`、`retcode: 0`、有效 `data.message_id`）后调用。回执包含 `self_id`、`message_id`、实际发送的 `action` 与 `params`（目标 ID、完整消息段），以及本地确认时间 `confirmed_at`（Unix 毫秒）。原消息带 `sub_type` 时，回执以 `source_sub_type` 保留，供观察者区分好友私聊和临时私聊。兼容返回、异步受理、失败、超时和 `message_sent` 事件均不产生回执；API 成功也不代表对方已读。
-- 观察者不会改变回复逻辑。回调异常会被隔离，适配器不等待异步工作完成，也不重试；需要串行处理时由观察者负责。聊天触发规则不是数据授权，观察者必须自行执行采集、持久化和访问策略。
+## useObserver（线缆级只读观测）
 
-## onebotInteraction
+支持多插件广播：
 
-可信的同进程插件可另行提供 `onebotInteraction`，用于接入命令与单轮工具：
+- `onEvent(rawEvent)`：收到通过解析校验的 JSON 对象副本，早于过滤、去重与排队，因此也能看到未触发消息与 `group_recall` / `friend_recall` / `poke` 等通知。同一条消息的 `rawEvent` 对象引用与 `CommandHandler.match`、`TurnContext.rawEvent` 完全一致，可用于 `WeakMap` 关联。
+- `onSendConfirmed(confirmation, confirmationContext?)`：仅当对话回复设置 `observe: true`（`kind: "agent"` 默认开启）且收到 OneBot 成功回执（`status: "ok"`、`retcode: 0`、有效 `data.message_id`）时触发。控制面命令与 `observe: false` 的回复绝不触发。
 
-- `command` 只识别消息并返回待执行函数。适配器仍检查回复开关、名单与命令角色门禁，在去重后执行，并直接向原会话回复；治理回复不向 `onSendConfirmed` 上报。临时私聊不走此入口。返回值既可以是纯文本 `string`，也可以是 `{ type: "forward", nodes, fallbackText? }` 合并转发结构（分别调用 `send_group_forward_msg` / `send_private_forward_msg`；若转发发送失败且提供了 `fallbackText`，适配器自动降级为普通纯文本发送）。
-- `openTurn(event)` 可为正常 Agent 触发提供单轮上下文和工具。只在无会话持久化的隔离宿主使用：适配器创建独立 Agent，并在轮末或异常时关闭句柄。未提供该服务时保留原有会话行为。
-- `OneBotTurn.invalidated` 是可选 `AbortSignal`。返回已中止的信号会跳过该轮（不回退到普通 Agent）；运行中中止会停止该 Agent，并丢弃尚未提交给 OneBot 传输层的回复。正常 `close()` 不等于中止，已经提交的动作仍按原有规则处理回执，不自动撤回。
-- `OneBotTurn.confirmationContext` 可提供不透明的本地对象。匹配成功回执后，适配器将原对象作为 `onSendConfirmed` 的第二个参数传回，便于观察者把回执与原轮次关联。该对象不会进入提示、动作参数或 OneBot 报文。
+## useCommand（控制面命令通道）
+
+用于注册受 `commandGovernance` 统一门禁保护的命令：
+
+- `match(event, rawEvent)` 必须无副作用，命中时返回异步执行器，未命中返回 `undefined`。
+- 适配器统一执行私聊好友校验、`commandAllowed`（含群聊 @ 前置）、`message_id` 非空与去重。
+- `execution` 支持两种调度模式：
+  - `"preempt"`：入队前立即启动执行器（可即时中断在途 Agent，如 `/imem forget`），仅结果发送排入会话队列。
+  - `"serial"`：执行与发送均在会话 `SerialQueue` 内串行完成（如内置 `/new`）。
+- **控制面直发**：命令返回纯文本 `string` 或 `{ type: "forward", nodes, fallbackText? }` 合并转发结构后，直接由底层 `OneBotSender` 发送，**旁路对话 Outbound Pipeline**，不会被出站 `transform` 插件改写或被 `format` 分段，且恒定 `observe = false`。
+
+## useInbound（入站处理链）
+
+在每会话 `SerialQueue` 内按固定阶段顺序执行：`gate` → `guard` → `enrich` → `agent`（同阶段按 `order` 升序、注册顺序稳定排序）。
+
+- 默认错误策略：`gate` / `guard` / `agent` 为 `fail-closed`；仅 `enrich` 为 `fail-open`（且上游 `fail-open` 绝不吞掉下游 `fail-closed` 错误）。
+- `TurnContext` 提供：
+  - `prompt` 三层结构：`durableBlocks`（用户输入与入站图片，回合后保留）、`contextBlocks`（引用、时间/发言人、群聊积压，回合后保留）、`ephemeralBlocks`（单轮临时上下文如记忆召回，回合后通过 `replaceVisibleContext` 剥离）、`toolGroups`（单轮工具分组，自动过滤 `disabledBuiltinTools` 并加活体/归属保护）。
+  - `linkAbort(externalSignal)`：将外部作废信号（如消息撤回或 `/imem forget`）联级到 `ctx.signal`，即时中止在途 Agent 并丢弃未发出回复。
+  - `setConfirmationContext(obj)`：绑定不透明归因对象，透传给 `onSendConfirmed`。
+  - `reply(input)`：支持在 `guard` 阶段短路发送对话/系统回复。
+  - `onCleanup(fn)`：回合退出时按 LIFO 逆序执行清理。
+
+## useOutbound（出站处理链）
+
+仅作用于对话回复与入站短路回复（`OutboundKind = "agent" | "system"`），按固定阶段顺序执行：`transform` → `format` → `deliver`。
+
+```ts
+pctx.onebotPipeline.useOutbound({
+  name: "my-plugin:polish",
+  stage: "transform",
+  acceptKinds: ["agent"],
+  async handle(ctx, payload, next) {
+    payload.text = `${payload.text ?? ""}~`
+    payload.images.push("https://example.test/sticker.png")
+    await next()
+  }
+})
+```
+
+- 默认错误策略：`transform` 为 `fail-open`；`format` / `deliver` 为 `fail-closed`。
+- `format` 阶段负责解析并移除群聊 `[at:ID]` 标记、规范化文本/图片（上限 4）/提及（上限 5）、丢弃空回复，并按 `segmentedReply` 切分写入 `payload.parts`。
+- `deliver` 阶段复用底层 `OneBotSender`，支持分段停顿、`ctx.signal` 取消、合并转发降级以及按 `payload.observe` 决定是否触发 `onSendConfirmed`。
+
+## useSessionContext（会话级静态上下文）
+
+用于向会话的 `onebot:session-memory` System Prompt section 注入静态上下文（例如跨轮画像摘要），在首轮懒加载并缓存以保护 LLM KV Cache，仅在会话发生 `compaction/end` 或已注册 provider 集合变化时自动刷新。

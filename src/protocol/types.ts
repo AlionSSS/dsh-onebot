@@ -1,5 +1,3 @@
-import type { ToolDefinition } from "@deepseek-ai/dsh-tools"
-
 /** Connection modes the adapter implements. */
 export const TRANSPORT_MODES = ["forward-ws", "reverse-ws"] as const
 export type OneBotTransportMode = (typeof TRANSPORT_MODES)[number]
@@ -36,32 +34,6 @@ export interface OneBotObserver {
   onSendConfirmed?(confirmation: OneBotSendConfirmation, context?: object): unknown
 }
 
-export interface OneBotTurn {
-  readonly context?: () => string
-  readonly tools: readonly ToolDefinition[]
-  /** Abort to cancel the Agent and discard any reply not yet handed to OneBot. Normal close is not cancellation. */
-  readonly invalidated?: AbortSignal
-  /** Opaque in-process identity echoed to the observer, never serialized or sent over OneBot. */
-  readonly confirmationContext?: object
-  close(): void
-}
-
-/** What `onebot/reply` listeners rewrite before the reply leaves the bot. */
-export interface OneBotReplyDraft {
-  /** Text to send; empty or absent sends images only. */
-  text?: string
-  /** Image sources appended after the text; each becomes an OneBot image segment. */
-  images: string[]
-  /**
-   * Member ids to @ before the text; group replies only, private replies never mention.
-   * Any non-empty id the OneBot implementation accepts is sent, `all` is rejected,
-   * and at most five are kept.
-   */
-  mentions: string[]
-  /** Quote the inbound message; group replies only, private replies never quote. */
-  quote: boolean
-}
-
 /** A locale entry a host plugin registered; the browser resolves it in place. */
 export interface OneBotLocaleLabel {
   readonly namespace: string
@@ -87,55 +59,6 @@ export type OneBotCommandReply =
       /** Optional plain-text fallback sent via `send_*_msg` if forward delivery fails. */
       readonly fallbackText?: string
     }
-
-/** Trusted host hooks; not part of the OneBot wire protocol. */
-export interface OneBotInteraction {
-  /**
-   * The providing plugin's own display name. The adapter shows it as the
-   * memory-tool group title instead of knowing any plugin names itself.
-   */
-  readonly name?: string
-  /**
-   * The same label the plugin's sidebar entry renders, as a locale reference.
-   * Resolving it in the browser keeps the two names identical and localized.
-   */
-  readonly label?: OneBotLocaleLabel
-  /** Classify without side effects. The adapter calls the returned function only after authorization and deduplication. */
-  command?(
-    event: Readonly<Record<string, unknown>>
-  ): (() => Promise<OneBotCommandReply | undefined>) | undefined
-  openTurn?(event: Readonly<Record<string, unknown>>): Promise<OneBotTurn | undefined>
-  /**
-   * Session-level static context injected into the system prompt once on the
-   * first user message after a new session, reset, or compaction.
-   */
-  sessionContext?(event: Readonly<Record<string, unknown>>): Promise<string | undefined>
-}
-
-declare module "@deepseek-ai/cordis" {
-  interface Context {
-    onebotObserver?: OneBotObserver
-    onebotInteraction?: OneBotInteraction
-  }
-
-  interface Events {
-    /**
-     * Rewrite one reply before it is sent. Mutate the draft in place and call
-     * `next()`; listeners run in registration order, and the host sends
-     * whatever the last one leaves. A throwing listener aborts the rest of the
-     * chain and is logged; the reply still goes out.
-     * @mode waterfall
-     * @param draft - the reply as built so far.
-     * @param event - the inbound OneBot event, read-only.
-     * @param next - delegate to the remaining listeners.
-     */
-    "onebot/reply"(
-      draft: OneBotReplyDraft,
-      event: Readonly<Record<string, unknown>>,
-      next: () => void | Promise<void>
-    ): void | Promise<void>
-  }
-}
 
 /** Where the transport stands right now; `idle` means a server mode is listening. */
 export type OneBotConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed"

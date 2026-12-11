@@ -60,10 +60,17 @@ await test("sessionContext is lazily fetched on first user message, cached acros
   })
 
   let sessionContextCalls = 0
-  ctx.provide("onebotInteraction", {
-    async sessionContext() {
-      sessionContextCalls += 1
-      return `pinned-memory-v${sessionContextCalls}`
+  ctx.plugin({
+    name: "test-session-context-provider",
+    inject: ["onebotPipeline"],
+    apply(pctx) {
+      pctx.onebotPipeline.useSessionContext({
+        name: "test:memory",
+        async provide() {
+          sessionContextCalls += 1
+          return `pinned-memory-v${sessionContextCalls}`
+        }
+      })
     }
   })
 
