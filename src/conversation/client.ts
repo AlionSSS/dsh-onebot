@@ -191,19 +191,33 @@ export class OneBotClient {
     })
   }
 
+  /**
+   * Report a failure the administrator must be able to read later. The host
+   * keeps its logger in a ring buffer that the launcher never sees, so the
+   * process stderr carries the same line into the runtime log.
+   */
   private warnVisible(message: string): void {
     this.ctx.logger.warn(message)
     console.warn(`[onebot] ${message}`)
   }
 
+  /** One stderr line for a step the host would otherwise keep in memory only. */
   private trace(message: string): void {
     console.warn(`[onebot] ${message}`)
   }
 
+  /**
+   * One stderr line per inbound message.
+   *
+   * Nothing else in the adapter records an event that produced no reply, and
+   * the host logger never reaches a file: without this line a swallowed
+   * message and a message the platform never forwarded look the same.
+   */
   private traceIngress(event: OneBotMessageEvent): void {
     console.warn(`[onebot] ingress ${describeChat(event)} msg=${event.message_id ?? "-"}`)
   }
 
+  /** One stderr line explaining why an inbound message ran no turn. */
   private traceDrop(event: OneBotMessageEvent, reason: string): void {
     console.warn(
       `[onebot] dropped ${describeChat(event)} msg=${event.message_id ?? "-"}: ${reason}`
@@ -221,8 +235,13 @@ export class OneBotClient {
     const observed = structuredClone(event.raw)
     void this.pipeline.notifyObservers((observer) => observer.onEvent?.(observed))
 
+    // Every wire event names the account it belongs to.
     if ("self_id" in event && isId(event.self_id)) this.selfId = String(event.self_id)
-    if (event.post_type === "notice" && event.notice_type === "notify" && event.sub_type === "poke") {
+    if (
+      event.post_type === "notice" &&
+      event.notice_type === "notify" &&
+      event.sub_type === "poke"
+    ) {
       const hasGroup = isId(event.group_id)
       const chat = hasGroup
         ? `group ${String(event.group_id)}`
@@ -248,6 +267,7 @@ export class OneBotClient {
     const key = sessionKey(event)
     const parentSignal = this.stopController?.signal
 
+    // Governance off leaves every slash line to the ordinary chat path.
     if (config.commandGovernance) {
       const matched = this.pipeline.matchCommand(event, observed)
       if (matched !== undefined) {
@@ -263,6 +283,8 @@ export class OneBotClient {
           this.traceDrop(event, "command not allowed in this chat")
           return
         }
+        // Plugin commands are authorized by the plugin that provides them; the
+        // adapter only decides which chats see them at all.
         if (event.message_id === undefined || this.duplicate(event)) {
           this.traceDrop(
             event,
@@ -309,7 +331,11 @@ export class OneBotClient {
     }
 
     const triggered = replyTriggered(event, config, this.sender.sentMessageIds)
+    // Unaddressed group messages still enter the queue when groupContextEnabled is on
+    // so the gate stage can record them into groupContext in arrival order before returning.
     if (!triggered && !config.groupContextEnabled) return
+    // A turn still running at this key means the message waits for it; a stuck
+    // predecessor is exactly what makes a reply arrive late or never.
     if (triggered && this.queue.busy(key)) {
       console.warn(`[onebot] queued behind an unfinished turn: ${key}`)
     }

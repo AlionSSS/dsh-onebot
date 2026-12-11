@@ -87,6 +87,11 @@ function finalAssistantText(agent: AgentHandle["agent"], fromSeq: number): strin
   return undefined
 }
 
+/**
+ * Whether the turn the loop just closed was rejected before its first model
+ * step. The host ends such a turn as `blocked`, which looks exactly like a model
+ * that answered nothing; naming the rejection keeps it out of that bucket.
+ */
 function blockedTurn(agent: AgentHandle["agent"], fromSeq: number): boolean {
   const session = agent.session as
     | { snapshotEvents?: (from?: number) => readonly AssistantEvent[] }
@@ -143,7 +148,10 @@ export interface BuiltinHandlerDeps {
   readonly sender: OneBotSender
   readonly sessionManager: SessionManager
   readonly groupContext: GroupContext
-  readonly quotedContext: (event: OneBotMessageEvent, signal?: AbortSignal) => Promise<string | undefined>
+  readonly quotedContext: (
+    event: OneBotMessageEvent,
+    signal?: AbortSignal
+  ) => Promise<string | undefined>
   readonly trace: (message: string) => void
   readonly traceDrop: (event: OneBotMessageEvent, reason: string) => void
   readonly warnVisible: (message: string) => void
@@ -183,6 +191,10 @@ export function createTriggerGateHandler(deps: BuiltinHandlerDeps): InboundHandl
     async handle(ctx, next) {
       const config = deps.source()
       if (!replyTriggered(ctx.event, config, deps.sender.sentMessageIds)) {
+        // Members share one group conversation, so an unaddressed remark still
+        // matters to the next turn. Nothing leaves memory here and no turn runs.
+        // Running inside SerialQueue keeps the snapshot ordered: a trigger arriving
+        // later takes the context only after this message has been remembered.
         if (config.groupContextEnabled) {
           await deps.groupContext.remember(ctx.event, config)
         }
@@ -213,11 +225,14 @@ export function createContextEnrichHandler(deps: BuiltinHandlerDeps): InboundHan
       const config = deps.source()
       const quoted = await deps.quotedContext(ctx.event, ctx.signal)
       if (ctx.signal.aborted) return
+      // The quoted message becomes its own block, so the reply id marker is dropped
+      // from the body only when the platform returned the quoted content.
       const bodyText =
         quoted === undefined
           ? messageContent(ctx.event, config.commandPrefix)
           : messageContent(ctx.event, config.commandPrefix, true)
       const sources = imageSources(ctx.event)
+      // Take the context at the turn's queue position: later messages stay out.
       const history =
         config.groupContextEnabled && ctx.event.message_type === "group"
           ? deps.groupContext.take(ctx.event)
@@ -283,6 +298,8 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
 
       deps.sessionManager.noteToolGroups(ctx.prompt.toolGroups)
 
+      // Host/plugin tools belong to this turn: register them for the request and
+      // drop them with the turn so a later message cannot call into a closed turn.
       const disposers: Array<() => void> = []
       let turnActive = true
       if (ctx.prompt.toolGroups.length > 0 && entry.scope !== undefined) {
@@ -290,6 +307,8 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
           const blocked = new Set(deps.source().disabledBuiltinTools)
           for (const group of ctx.prompt.toolGroups) {
             for (const tool of group.tools) {
+              // Plugins hand their tools to this adapter, so the settings page
+              // can leave one out before it ever reaches the agent.
               if (blocked.has(tool.name)) continue
               disposers.push(
                 entry.scope.tools.register({
@@ -305,6 +324,7 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
             }
           }
         } catch (error) {
+          // A host that refuses late registrations must still answer the message.
           for (const dispose of disposers) dispose()
           disposers.length = 0
           deps.ctx.logger.warn(
@@ -352,7 +372,11 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
       if (ctx.signal.aborted) return
 
       const fallback = finalAssistantText(agent, fromSeq)
+      // A turn that produced no text is not a reply: hooks must not turn silence
+      // into an unsolicited message.
       if (fallback === undefined) {
+        // A rejected pre-step and a silent model both leave no text behind; only
+        // the former is worth an administrator's attention, so it is named.
         if (blockedTurn(agent, fromSeq)) {
           deps.warnVisible(
             `turn ${describeChat(ctx.event)}: the host blocked the turn before its first model step (the session is archived or its parent was cancelled); nothing will be answered until that is cleared`

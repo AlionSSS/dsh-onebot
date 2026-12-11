@@ -167,6 +167,7 @@ pctx.onebotPipeline.useInbound({
 - **不要吞掉 `next()` 的异常**：不要在 Handler 中使用 `try { await next() } catch {}` 捕获并吞掉下游抛出的错误；如需收尾请使用 `ctx.onCleanup()` 或 `try / finally`。
 - **清理顺序**：`onCleanup` 按 LIFO 逆序在回合退出或异常时自动执行，即使其中某个清理函数抛错也会继续执行剩余清理器；清理完成后会中止 `ctx.signal` 并忽略后续 `ctx.reply()` 调用。
 - **错误策略**：`gate` / `guard` / `agent` 默认 `fail-closed`，`enrich` 默认 `fail-open`（内置 `onebot:context-enrich` 为构建基础上下文而显式设为 `fail-closed`）；上游 `fail-open` 不会吞掉下游 `fail-closed` 错误。
+- **未触发群消息与前置 `gate` 风险**：当 `groupContextEnabled` 开启时，未触发回复的群消息同样会创建 `TurnContext` 并排入 `SerialQueue`，经入站链路到达内置 `onebot:trigger-gate`（`stage: "gate"`、`order: 0`），由其调用 `groupContext.remember` 记入群聊积压后短路返回。因此，若外部插件注册 `stage: "gate"` 且 `order < 0` 的 Handler，它会先于触发门禁看到**所有群消息（含未触发消息）**；而 `gate` 默认策略为 `fail-closed`，一旦该 Handler 抛错（或未调用 `next()` 直接短路），`onebot:trigger-gate` 将不会执行，**连带跳过该条消息的 `groupContext.remember` 积压记录**。常规鉴权或风控拦截请优先注册在 `stage: "guard"`（仅处理已触发消息）；仅当确需在积压入库前拦截消息时才使用 `order < 0` 的 `gate`，并按需显式声明 `onError: "fail-open"`。
 
 ---
 

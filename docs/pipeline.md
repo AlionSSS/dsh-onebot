@@ -129,7 +129,7 @@ flowchart TD
 
 | 方向 | 阶段 | 默认策略 | 原因 |
 | :--- | :--- | :--- | :--- |
-| Inbound | `gate` | `fail-closed` | 门禁异常若放行，会把未触发消息或异常请求直接泄漏给 LLM |
+| Inbound | `gate` | `fail-closed` | 门禁异常若放行，会把未触发消息或异常请求直接泄漏给 LLM；注意：开启 `groupContextEnabled` 时未触发群消息也会进入 `gate` 阶段，前置（`order < 0`）插件 `gate` Handler 若抛错或短路会跳过 `onebot:trigger-gate` 的 `groupContext.remember` |
 | Inbound | `guard` | `fail-closed` | 鉴权/风控拦截异常必须阻断，不可降级放行 |
 | Inbound | `enrich` | `fail-open` | 外部增强（如记忆召回）故障时降级跳过，不影响基础对话（内置 `onebot:context-enrich` 显式设为 `fail-closed`） |
 | Inbound | `agent` | `fail-closed` | 模型执行失败必须显式报错中止 |
