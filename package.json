@@ -34,6 +34,14 @@
     "prepack": "node --run lint && node --run build"
   },
   "license": "MPL-2.0",
+  "homepage": "https://github.com/AlionSSS/dsh-onebot#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlionSSS/dsh-onebot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AlionSSS/dsh-onebot/issues"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

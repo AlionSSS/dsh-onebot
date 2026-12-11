@@ -35,7 +35,7 @@ https://github.com/AlionSSS/dsh-onebot
 dsh plugin --profile web add dsh-onebot
 ```
 
-桌面版把 `--profile web` 换成 `--profile desktop`。
+桌面版把 `--profile web` 换成 `--profile desktop`。如本地包源中的短名 `dsh-onebot` 指向上游旧版本，请优先使用方式一通过本仓库地址安装。
 
 ## 快速开始
 
@@ -49,12 +49,12 @@ dsh plugin --profile web add dsh-onebot
 
 ## 文档
 
-| 文档 | 内容 |
-| --- | --- |
-| [配置参考](docs/configuration.md) | 传输模式、全部配置项、配置示例、生效时机与设置页 |
-| [消息处理](docs/messaging.md) | 触发与回复控制、会话模型、群聊上下文、引用与发送者提醒、回复与分段、图片、会话命令 |
-| [扩展接口](docs/extensions.md) | `onebot/reply` 钩子、`onebotObserver`、`onebotInteraction` |
-| [故障排查](docs/troubleshooting.md) | 运行期日志、会话事件流、工作区记账、会话 id 复用与重建、OneBot HTTP 测试消息 |
+| 文档                                | 内容                                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| [配置参考](docs/configuration.md)   | 传输模式、全部配置项、配置示例、生效时机与设置页                                   |
+| [消息处理](docs/messaging.md)       | 触发与回复控制、会话模型、群聊上下文、引用与发送者提醒、回复与分段、图片、会话命令 |
+| [扩展接口](docs/extensions.md)      | `onebot/reply` 钩子、`onebotObserver`、`onebotInteraction`                         |
+| [故障排查](docs/troubleshooting.md) | 运行期日志、会话事件流、工作区记账、会话 id 复用与重建、OneBot HTTP 测试消息       |
 
 ## 开发
 
@@ -67,6 +67,12 @@ npm test
 
 `npm test` 会在构建后使用真实 DSH Loader、SettingsForms、本地 HTTP 与模拟 OneBot WebSocket，验证配置保存、连接切换、已有会话恢复/回复，以及观察者的入站与回执交接。Agent 和持久化服务使用隔离测试替身，不请求真实模型。
 
+## 来源与维护说明
+
+本项目最初 fork 自 [Hoshino-Yumetsuki/dsh-onebot](https://github.com/Hoshino-Yumetsuki/dsh-onebot)，自提交 [`12c05b3`](https://github.com/Hoshino-Yumetsuki/dsh-onebot/commit/12c05b36a4642645b52ae6ac721fcb9dfa2577ae)（v1.4.0，2026-10-21）起分叉并由本仓库独立维护。
+
+由于上游仓库已长时间停止维护，且当前版本在会话管理、消息处理、扩展接口与设置面板上已有较多新增功能与结构调整，本仓库后续会独立维护；问题反馈与后续更新均以 [AlionSSS/dsh-onebot](https://github.com/AlionSSS/dsh-onebot) 为准。
+
 ## 许可证
 
-[MPL-2.0](LICENSE)
+[MPL-2.0](LICENSE)（延续原仓库许可证）
