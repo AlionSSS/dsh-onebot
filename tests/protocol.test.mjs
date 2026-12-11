@@ -191,6 +191,53 @@ await test("mentions become at segments only in groups, after the quote", () => 
     replySegments(privateChat("hi"), { text: "ok", images: [], mentions: ["7"] }, true),
     [{ type: "text", data: { text: "ok" } }]
   )
+  // Inline [at:ID] markers stay in place in group messages with readable spacing.
+  assert.deepEqual(
+    replySegments(groupEvent, { text: "好 [at:user-10001] 你看", images: [] }, true),
+    [
+      { type: "reply", data: { id: "1" } },
+      { type: "text", data: { text: "好 " } },
+      { type: "at", data: { qq: "user-10001" } },
+      { type: "text", data: { text: " 你看" } }
+    ]
+  )
+  assert.deepEqual(
+    replySegments(groupEvent, { text: "你问[at:7]吧！[at:8][at:9]快看", images: [] }, false),
+    [
+      { type: "text", data: { text: "你问" } },
+      { type: "at", data: { qq: "7" } },
+      { type: "text", data: { text: " 吧！" } },
+      { type: "at", data: { qq: "8" } },
+      { type: "text", data: { text: " " } },
+      { type: "at", data: { qq: "9" } },
+      { type: "text", data: { text: " 快看" } }
+    ]
+  )
+  assert.deepEqual(
+    replySegments(groupEvent, { text: "快出来[at:7]！", images: [] }, false),
+    [
+      { type: "text", data: { text: "快出来" } },
+      { type: "at", data: { qq: "7" } },
+      { type: "text", data: { text: "！" } }
+    ]
+  )
+  assert.deepEqual(
+    replySegments(groupEvent, { text: "[at:7]", images: [] }, false),
+    [{ type: "at", data: { qq: "7" } }]
+  )
+  assert.deepEqual(
+    replySegments(privateChat("hi"), { text: "a [at:7] b", images: [] }, false),
+    [{ type: "text", data: { text: "a [at:7] b" } }]
+  )
+  assert.deepEqual(
+    replySegments(
+      groupEvent,
+      { text: "好 [at:7] 你看", images: [] },
+      false,
+      { inlineMentions: false }
+    ),
+    [{ type: "text", data: { text: "好 [at:7] 你看" } }]
+  )
 })
 
 await test("private and group allowlists are still enforced", () => {
@@ -260,5 +307,10 @@ await test("segmented replies split the final text at punctuation", () => {
       "（白菜：我周一中午就被辜负了……）",
       "那主人趁热吃"
     ]
+  )
+  // Inline [at:...] tokens are kept intact across segmented parts even when an id contains `~`.
+  assert.deepEqual(
+    segmentedReplyParts("第一句[at:user~1]。\n\n[at:user-2] 猪萝包~", config),
+    ["第一句[at:user~1]。", "[at:user-2] 猪萝包~"]
   )
 })

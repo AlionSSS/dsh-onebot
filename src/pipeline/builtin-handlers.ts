@@ -106,20 +106,35 @@ function blockedTurn(agent: AgentHandle["agent"], fromSeq: number): boolean {
   return false
 }
 
-function mentionIds(raw: unknown): string[] {
+function mentionIds(raw: unknown, selfId?: string): string[] {
   if (!Array.isArray(raw)) return []
-  const ids = raw.map((id) => mentionIdOf(id)).filter((id): id is string => id !== undefined)
+  const ids = raw
+    .map((id) => mentionIdOf(id))
+    .filter((id): id is string => id !== undefined && id !== selfId)
   return [...new Set(ids)].slice(0, REPLY_MAX_MENTIONS)
 }
 
-function extractMentions(text: string): { text: string; ids: string[] } {
-  const ids: string[] = []
-  const stripped = text.replace(/\[at:([^\]\n]*)\]/g, (_, raw: string) => {
-    const id = mentionIdOf(raw)
-    if (id !== undefined) ids.push(id)
+function normalizeGroupMentions(
+  text: string,
+  options: { readonly allow: boolean; readonly selfId: string; remaining: number }
+): { text: string; remaining: number } {
+  let remaining = options.remaining
+  let stripped = false
+  const normalized = text.replace(/\[at:([^\]\n]*)\]/g, (_, raw: string) => {
+    if (options.allow && remaining > 0) {
+      const id = mentionIdOf(raw)
+      if (id !== undefined && id !== options.selfId) {
+        remaining -= 1
+        return `[at:${id}]`
+      }
+    }
+    stripped = true
     return ""
   })
-  return { text: stripped.replace(/[ \t]{2,}/g, " "), ids }
+  return {
+    text: stripped ? normalized.replace(/[ \t]{2,}/g, " ") : normalized,
+    remaining
+  }
 }
 
 function normalizeImages(raw: unknown): string[] {
@@ -407,8 +422,9 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
 }
 
 /**
- * Outbound [format]: parse/strip `[at:ID]` markers, normalize text/images/mentions
- * caps, drop empty payloads, and split text into `payload.parts`.
+ * Outbound [format]: validate/clean inline `[at:ID]` markers in groups,
+ * normalize text/images/mentions caps, drop empty payloads, and split text into
+ * `payload.parts`.
  */
 export function createReplyFormatHandler(deps: BuiltinHandlerDeps): OutboundHandler {
   return {
@@ -422,28 +438,33 @@ export function createReplyFormatHandler(deps: BuiltinHandlerDeps): OutboundHand
         return
       }
       const config = deps.source()
-      const extractGroupMentions = (raw: string): string => {
-        if (ctx.event.message_type !== "group") return raw
-        const parsed = extractMentions(raw)
-        if (config.modelMentions && parsed.ids.length > 0) {
-          payload.mentions.push(...parsed.ids)
-        }
-        return parsed.text
-      }
-      if (typeof payload.text === "string") {
-        payload.text = extractGroupMentions(payload.text)
+      const group = ctx.event.message_type === "group"
+      const selfId = String(ctx.event.self_id)
+      const mentions = mentionIds(payload.mentions, group ? selfId : undefined)
+      let remaining = Math.max(0, REPLY_MAX_MENTIONS - mentions.length)
+      const formatGroupText = (raw: string, consumeBudget: boolean): string => {
+        if (!group) return raw
+        const result = normalizeGroupMentions(raw, {
+          allow: config.modelMentions,
+          selfId,
+          remaining: consumeBudget ? remaining : 0
+        })
+        if (consumeBudget) remaining = result.remaining
+        return result.text
       }
       let customParts: string[] | undefined
       if (payload.parts !== undefined) {
         const normalizedParts = payload.parts
           .filter((part): part is string => typeof part === "string")
-          .map((part) => extractGroupMentions(part).trim())
+          .map((part) => formatGroupText(part, true).trim())
           .filter((part) => part !== "")
         if (normalizedParts.length > 0) customParts = normalizedParts
       }
+      if (typeof payload.text === "string") {
+        payload.text = formatGroupText(payload.text, customParts === undefined)
+      }
       const text = typeof payload.text === "string" ? payload.text.trim() : ""
       const images = normalizeImages(payload.images)
-      const mentions = mentionIds(payload.mentions)
       if (text === "" && customParts === undefined && images.length === 0) return
 
       payload.text = text === "" ? undefined : text
@@ -502,6 +523,7 @@ export function createOneBotDeliverHandler(deps: BuiltinHandlerDeps): OutboundHa
             ? [payload.text]
             : undefined
 
+      const deliverOptions = { inlineMentions: deps.source().modelMentions }
       if (parts === undefined || parts.length === 0) {
         if (payload.images.length === 0) return
         await deps.sender.sendSegments(
@@ -509,7 +531,8 @@ export function createOneBotDeliverHandler(deps: BuiltinHandlerDeps): OutboundHa
           replySegments(
             ctx.event,
             { images: payload.images, mentions: payload.mentions },
-            payload.quote === true
+            payload.quote === true,
+            deliverOptions
           ),
           {
             observe: payload.observe,
@@ -532,7 +555,8 @@ export function createOneBotDeliverHandler(deps: BuiltinHandlerDeps): OutboundHa
               images: last ? payload.images : [],
               mentions: index === 0 ? payload.mentions : []
             },
-            index === 0 && payload.quote === true
+            index === 0 && payload.quote === true,
+            deliverOptions
           ),
           {
             observe: payload.observe,

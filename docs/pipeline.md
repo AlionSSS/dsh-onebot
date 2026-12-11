@@ -37,7 +37,7 @@
 | Inbound | `onebot:trigger-gate` | `gate` | `0` | `fail-closed` | 校验唤醒条件（未触发时写入 `groupContext` 并短路）与非空正文/图片 |
 | Inbound | `onebot:context-enrich` | `enrich` | `-100` | `fail-closed`（显式） | 填充 `durableBlocks`（正文 + 入站图片）与 `contextBlocks`（引用消息 + 发言人/时间提醒 + 群聊积压）；基础报文构筑失败必须中止回合 |
 | Inbound | `onebot:agent-terminal` | `agent` | `0` | `fail-closed` | 获取/准备会话、注册带活体与归属保护的单轮工具、执行 `agent.followup` → `whenIdle` → 按需 `replaceVisibleContext` → 触发 `ctx.reply` |
-| Outbound | `onebot:reply-format` | `format` | `0` | `fail-closed` | 非空 `forwardNodes` 直接放行；否则群聊解析/剥离 `[at:ID]`、规范化文本/图片（上限 4）/提及（上限 5）、丢弃空回复、按配置切分写入 `payload.parts` |
+| Outbound | `onebot:reply-format` | `format` | `0` | `fail-closed` | 非空 `forwardNodes` 直接放行；否则群聊校验/清理 `[at:ID]`、规范化文本/图片（上限 4）/提及（前缀与内联合计上限 5）、丢弃空回复、按配置切分写入 `payload.parts` |
 | Outbound | `onebot:deliver` | `deliver` | `0` | `fail-closed` | 复用 `OneBotSender` 发送合并转发（失败按 `fallbackText` 降级）或按 `payload.parts` 分段发送与可取消停顿，并在 `observe === true` 且回执确认时广播 `onSendConfirmed` |
 
 ---

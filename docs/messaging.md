@@ -66,10 +66,10 @@
 
 - 群聊是否引用入站消息由 `quoteReplies` 统一控制，私聊始终不引用，且都不依赖工具调用。
 - `mentionReplies` 开启后，群聊回复会在引用段之后、正文之前 @ 触发它的成员；私聊始终不 @。@ 段的 ID 由 OneBot 实现决定，`all`、空值与机器人自己会被丢弃。
-- `modelMentions` 开启后（默认开启），群聊正文里的 `[at:用户ID]` 会被转成真正的 @，标记本身从正文移除；关闭后标记仍会被移除，但不会产生 @。私聊不解析，标记保持原样。这里只做格式校验（非空 ID、无空白或控制字符、最多 5 个、拒绝 `all` 和机器人自己），不校验账号是否存在或是否在群。
-- 宿主插件可通过 `onebotPipeline.useOutbound`（`stage: "transform"`）改写文本、追加图片、增减 `payload.mentions` 或调整引用；`[at:ID]` 在 `format` 阶段统一解析。控制面命令回执不走此出站链。
+- `modelMentions` 开启后（默认开启），群聊正文里的 `[at:用户ID]` 会在原位置转成真正的 @（支持句中或任意分段内联）；关闭后标记会被移除，不会产生 @。私聊不解析，标记保持原样。这里只做格式校验（非空 ID、无空白或控制字符、前缀 @ 与内联 @ 合计最多 5 个、拒绝 `all` 和机器人自己），不校验账号是否存在或是否在群。
+- 宿主插件可通过 `onebotPipeline.useOutbound`（`stage: "transform"`）改写文本、追加图片、增减 `payload.mentions` 或调整引用；`[at:ID]` 在 `format` 阶段校验/清理并在 `deliver` 阶段内联展开。控制面命令回执不走此出站链。
 - 开启 `segmentedReply` 后，最终文本按 `segmentedReplyPattern` 拆分为多条消息。默认按句号、问号、感叹号、波浪号、省略号分段；只有字数小于 `segmentedReplyMaxChars` 的回复才分段。
-- 引用与 @ 只出现在第一段；相邻两段之间随机等待 `segmentedReplyMinInterval`–`segmentedReplyMaxInterval` 毫秒；等待期间轮次被作废会立即停止后续分段。
+- 引用与 `payload.mentions`（如 `mentionReplies` 或插件追加的 @）只出现在第一段，正文里的内联 `[at:ID]` 则保留在各自所属的分段内发送；相邻两段之间随机等待 `segmentedReplyMinInterval`–`segmentedReplyMaxInterval` 毫秒；等待期间轮次被作废会立即停止后续分段。
 - 图片跟随最后一段发出；会话管理命令的回复不分段。
 
 ## 图片

@@ -363,10 +363,51 @@ export function mentionIdOf(value: unknown): string | undefined {
   return id
 }
 
+const INLINE_AT_PATTERN = /\[at:([^\]\n]*)\]/g
+const NO_SPACE_AFTER_AT_PATTERN = /^[\s,，.。!！?？;；:：、)）\]】」』~…]/u
+
+function appendInlineMentionText(
+  segments: OneBotSegment[],
+  text: string,
+  selfId: string,
+  inlineMentions: boolean
+): void {
+  if (!inlineMentions) {
+    segments.push({ type: 'text', data: { text } })
+    return
+  }
+  let offset = 0
+  let pendingSpace = false
+  INLINE_AT_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(INLINE_AT_PATTERN)) {
+    const qq = mentionIdOf(match[1])
+    if (qq === undefined || qq === selfId) continue
+    const index = match.index ?? offset
+    const before = text.slice(offset, index)
+    if (before !== '') {
+      const piece =
+        pendingSpace && !NO_SPACE_AFTER_AT_PATTERN.test(before) ? ` ${before}` : before
+      segments.push({ type: 'text', data: { text: piece } })
+    } else if (pendingSpace || segments[segments.length - 1]?.type === 'at') {
+      // Two adjacent mention pills need a space between them to stay readable.
+      segments.push({ type: 'text', data: { text: ' ' } })
+    }
+    segments.push({ type: 'at', data: { qq } })
+    offset = index + match[0].length
+    pendingSpace = true
+  }
+  const tail = text.slice(offset)
+  if (tail !== '') {
+    const piece = pendingSpace && !NO_SPACE_AFTER_AT_PATTERN.test(tail) ? ` ${tail}` : tail
+    segments.push({ type: 'text', data: { text: piece } })
+  }
+}
+
 export function replySegments(
   event: OneBotMessageEvent,
   reply: { text?: string; images: readonly string[]; mentions?: readonly string[] },
-  quoteReplies: boolean
+  quoteReplies: boolean,
+  options?: { readonly inlineMentions?: boolean }
 ): OneBotSegment[] {
   const segments: OneBotSegment[] = []
   // Private replies never quote: the private chat already identifies the addressee.
@@ -383,9 +424,17 @@ export function replySegments(
       // The text needs a gap after the mention pill to stay readable.
       segments.push({ type: 'text', data: { text: ' ' } })
     }
-  }
-  if (reply.text !== undefined && reply.text !== '')
+    if (reply.text !== undefined && reply.text !== '') {
+      appendInlineMentionText(
+        segments,
+        reply.text,
+        selfId,
+        options?.inlineMentions !== false
+      )
+    }
+  } else if (reply.text !== undefined && reply.text !== '') {
     segments.push({ type: 'text', data: { text: reply.text } })
+  }
   for (const image of reply.images) segments.push({ type: 'image', data: { file: image } })
   return segments
 }
@@ -420,9 +469,27 @@ export function segmentedReplyParts(
   } catch {
     return undefined
   }
+  // Protect inline `[at:...]` markers so punctuation or `~` inside a user id
+  // never causes a mention tag to be split across two messages.
+  const markers: string[] = []
+  let sentinel = '\uE000'
+  while (text.includes(sentinel)) sentinel += '\uE000'
+  const masked = text.replace(INLINE_AT_PATTERN, (marker) => {
+    const index = markers.length
+    markers.push(marker)
+    return `${sentinel}AT${index}${sentinel}`
+  })
+  const restore = (value: string): string => {
+    if (markers.length === 0) return value
+    return value.replaceAll(
+      new RegExp(`${sentinel}AT(\\d+)${sentinel}`, 'g'),
+      (_, index: string) => markers[Number(index)] ?? ''
+    )
+  }
+
   const parts: string[] = []
   const push = (segment: string): void => {
-    const part = segment.trim()
+    const part = restore(segment).trim()
     if (part === '') return
     const last = parts[parts.length - 1]
     // A closing bracket or emoji left between two sentences belongs to the
@@ -434,14 +501,14 @@ export function segmentedReplyParts(
     parts.push(part)
   }
   let cursor = 0
-  for (const match of text.matchAll(pattern)) {
+  for (const match of masked.matchAll(pattern)) {
     if (match[0] === '') continue
     const index = match.index ?? cursor
-    push(text.slice(cursor, index))
+    push(masked.slice(cursor, index))
     push(match[0])
     cursor = index + match[0].length
   }
-  push(text.slice(cursor))
+  push(masked.slice(cursor))
   return parts.length > 1 ? parts : undefined
 }
 

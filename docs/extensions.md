@@ -192,7 +192,7 @@ pctx.onebotPipeline.useOutbound({
 
 - 尽量显式声明 `acceptKinds: ["agent"]`（省略时同时匹配 `"agent"` 与 `"system"`），避免改写其他插件发出的系统短路提示。
 - `transform` 默认 `fail-open`，`format` / `deliver` 默认 `fail-closed`（同样不要在 `transform` 中自行 `try { await next() } catch {}` 吞掉下游异常）；如需跳过特定阶段可向 `payload.skipStages` 添加阶段名（如 `payload.skipStages.add("format")`）。
-- 若调用方已在 `ctx.reply({ parts: [...] })` 中提供非空分段，或 `transform` 已填充 `payload.parts`，`format` 会保留自定义分段并仅做群聊 `[at:ID]` 解析与空白清理，不再重复触发 `segmentedReplyParts`。
+- 若调用方已在 `ctx.reply({ parts: [...] })` 中提供非空分段，或 `transform` 已填充 `payload.parts`，`format` 会保留自定义分段并仅做群聊 `[at:ID]` 校验/清理与空白清理，不再重复触发 `segmentedReplyParts`。
 - 如需在对话回复中发送合并转发，可填充 `payload.forwardNodes` 与 `payload.fallbackText`；`format` 阶段会直接放行给 `deliver`，发送失败自动按 `fallbackText` 降级。
 - 需要让出站回复免于写入记忆或触发观测时，将 `payload.observe` 设为 `false`（`kind: "system"` 默认即 `false`）。
 
