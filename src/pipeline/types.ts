@@ -180,6 +180,10 @@ export interface SessionContextProvider {
 export interface MatchedCommand {
   readonly handler: CommandHandler
   readonly execute: () => Promise<OneBotCommandReply | undefined>
+  /** Whether the matching command handler is still registered (not disposed/reloaded). */
+  readonly isActive: () => boolean
+  /** True when a command handler threw during `match()` and no later handler matched. */
+  readonly matchFailed?: boolean
 }
 
 export interface PipelineLogger {

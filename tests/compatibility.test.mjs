@@ -980,5 +980,191 @@ await test("DSH settings update reconnects transport and an existing session res
     }
   )
 
+  await t.test(
+    "failed command match drops message, disposed preempt command skips delivery, custom parts bypass re-splitting, and multi-plugin tools group cleanly",
+    async () => {
+      const barrierEmitter = new EventEmitter()
+      const barrierFiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useObserver({
+            onEvent(event) {
+              if (event.post_type === "meta_event" && event.meta_event_type === "test-barrier") {
+                barrierEmitter.emit("barrier")
+              }
+            }
+          })
+        }
+      })
+      const flushLocalFrames = async () => {
+        const seen = once(barrierEmitter, "barrier")
+        sendFrame({ post_type: "meta_event", meta_event_type: "test-barrier", self_id: 42 })
+        await seen
+      }
+
+      // 1. Throwing command match() must drop the message rather than leaking to the Agent
+      const followupsBeforeDrop = followups
+      const brokenFiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useCommand({
+            name: "test:broken-match",
+            execution: "serial",
+            match() {
+              throw new Error("bad regex")
+            }
+          })
+        }
+      })
+      sendFrame({
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        self_id: 42,
+        user_id: 7,
+        message_id: 1101,
+        message: "/broken"
+      })
+      await flushLocalFrames()
+      assert.equal(followups, followupsBeforeDrop)
+      await brokenFiber.dispose()
+
+      // 2. Preempt command whose plugin reloads/disposes before reply resolves must NOT deliver
+      let releaseSlowCmd
+      let slowCmdReplySent = false
+      const onSlowMsg = () => {
+        slowCmdReplySent = true
+      }
+      newSocket.on("message", onSlowMsg)
+      const slowCmdFiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useCommand({
+            name: "test:slow-preempt",
+            execution: "preempt",
+            match(_event, raw) {
+              return raw.message === "/slow"
+                ? () =>
+                    new Promise((resolve) => {
+                      releaseSlowCmd = () => resolve("stale-reply")
+                    })
+                : undefined
+            }
+          })
+        }
+      })
+      sendFrame({
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        self_id: 42,
+        user_id: 7,
+        message_id: 1102,
+        message: "/slow"
+      })
+      while (releaseSlowCmd === undefined) await new Promise((resolve) => setTimeout(resolve, 10))
+      await slowCmdFiber.dispose()
+      releaseSlowCmd()
+      await flushLocalFrames()
+      newSocket.off("message", onSlowMsg)
+      assert.equal(slowCmdReplySent, false)
+      await barrierFiber.dispose()
+
+      // 3. Guard short-circuit with explicit parts preserves those segments across format
+      const customPartsFiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useInbound({
+            name: "test:guard-custom-parts",
+            stage: "guard",
+            async handle(turnCtx) {
+              if (turnCtx.event.message_id === 1103) {
+                await turnCtx.reply({ kind: "system", parts: ["第一段", "第二段"] })
+                return
+              }
+            }
+          })
+        }
+      })
+      const part1Promise = once(newSocket, "message")
+      sendFrame({
+        post_type: "message",
+        message_type: "private",
+        sub_type: "friend",
+        self_id: 42,
+        user_id: 7,
+        message_id: 1103,
+        message: "trigger parts"
+      })
+      const [rawPart1] = await part1Promise
+      const reqPart1 = JSON.parse(rawPart1.toString())
+      assert.deepEqual(reqPart1.params.message, [{ type: "text", data: { text: "第一段" } }])
+      const part2Promise = once(newSocket, "message")
+      reply(reqPart1, ok(1103))
+      const [rawPart2] = await part2Promise
+      const reqPart2 = JSON.parse(rawPart2.toString())
+      assert.deepEqual(reqPart2.params.message, [{ type: "text", data: { text: "第二段" } }])
+      reply(reqPart2, ok(1104))
+      await customPartsFiber.dispose()
+
+      // 4. Multi-plugin toolGroups stay grouped by plugin across turns without clobbering
+      const toolAlpha = {
+        name: "alpha_tool",
+        description: "Alpha tool.",
+        parameters: {},
+        output: { schema: { type: "string" }, render: () => [] },
+        execute: async () => "a"
+      }
+      const toolBeta = {
+        name: "beta_tool",
+        description: "Beta tool.",
+        parameters: {},
+        output: { schema: { type: "string" }, render: () => [] },
+        execute: async () => "b"
+      }
+      let emitBeta = true
+      const multiToolsFiber = await ctx.plugin({
+        inject: ["onebotPipeline"],
+        apply(pluginCtx) {
+          pluginCtx.onebotPipeline.useInbound({
+            name: "test:multi-plugin-tools",
+            stage: "enrich",
+            async handle(turnCtx, next) {
+              turnCtx.prompt.toolGroups.push({
+                plugin: "plugin-alpha",
+                tools: [toolAlpha]
+              })
+              if (emitBeta) {
+                turnCtx.prompt.toolGroups.push({
+                  plugin: "plugin-beta",
+                  tools: [toolBeta]
+                })
+              }
+              await next()
+            }
+          })
+        }
+      })
+      const t1 = await nextReply(1105)
+      reply(t1, ok(1105))
+      emitBeta = false
+      const t2 = await nextReply(1106)
+      reply(t2, ok(1106))
+      const catalogRes = (await post("tools")).value
+      assert.ok(Array.isArray(catalogRes.builtinGroups))
+      const alphaGroup = catalogRes.builtinGroups.find((g) => g.plugin === "plugin-alpha")
+      const betaGroup = catalogRes.builtinGroups.find((g) => g.plugin === "plugin-beta")
+      assert.deepEqual(
+        alphaGroup?.tools.map((x) => x.name),
+        ["alpha_tool"]
+      )
+      assert.deepEqual(
+        betaGroup?.tools.map((x) => x.name),
+        ["beta_tool"]
+      )
+      await multiToolsFiber.dispose()
+    }
+  )
+
   socket.close()
 })

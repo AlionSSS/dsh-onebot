@@ -7,6 +7,12 @@ export interface ToolOption {
   readonly description: string
 }
 
+/** One plugin-grouped list of builtin tools for the settings page. */
+export interface BuiltinToolGroupOption {
+  readonly title: string | undefined
+  readonly tools: readonly ToolOption[]
+}
+
 /**
  * The host's global tool catalog as checkboxes. Nothing checked means every
  * global tool is denied; the adapter's builtin memory tools are listed below
@@ -19,6 +25,7 @@ export function ToolsPanel(props: {
   catalog: readonly ToolOption[] | undefined
   builtin: readonly ToolOption[] | undefined
   builtinPlugin: string | undefined
+  builtinGroups?: readonly BuiltinToolGroupOption[]
   disabledBuiltin: readonly string[]
   failure: string | undefined
   onToggle: (name: string, on: boolean) => void
@@ -31,6 +38,7 @@ export function ToolsPanel(props: {
     catalog,
     builtin,
     builtinPlugin,
+    builtinGroups,
     disabledBuiltin,
     failure,
     onToggle,
@@ -115,11 +123,16 @@ export function ToolsPanel(props: {
           <p style={styles.hint(false)}>{t('toolsNoMatch')}</p>
         ) : null}
       </div>
-      {(builtin ?? []).length > 0 ? (
-        <>
-          <p style={styles.toolsGroupTitle}>{builtinPlugin ?? t('toolsGroupBuiltin')}</p>
+      {(builtinGroups !== undefined && builtinGroups.length > 0
+        ? builtinGroups
+        : (builtin ?? []).length > 0
+          ? [{ title: builtinPlugin, tools: builtin ?? [] }]
+          : []
+      ).map((group, groupIndex) => (
+        <React.Fragment key={`${group.title ?? ''}:${groupIndex}`}>
+          <p style={styles.toolsGroupTitle}>{group.title ?? t('toolsGroupBuiltin')}</p>
           <div style={styles.toolList}>
-            {(builtin ?? []).map((tool) => (
+            {group.tools.map((tool) => (
               <label key={tool.name} style={styles.toolRow} title={tool.description} aria-label={tool.name}>
                 <input
                   type="checkbox"
@@ -135,8 +148,8 @@ export function ToolsPanel(props: {
               </label>
             ))}
           </div>
-        </>
-      ) : null}
+        </React.Fragment>
+      ))}
     </div>
   )
 }

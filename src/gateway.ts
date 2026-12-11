@@ -24,6 +24,13 @@ export interface OneBotLocaleLabel {
   readonly key: string
 }
 
+/** One plugin-contributed group of builtin tools in the settings catalog. */
+export interface OneBotBuiltinToolGroup {
+  readonly plugin?: string
+  readonly label?: OneBotLocaleLabel
+  readonly tools: readonly OneBotToolInfo[]
+}
+
 /** Host globals the allowlist can mask, plus adapter-builtin tools it cannot. */
 export interface OneBotToolCatalog {
   readonly tools: readonly OneBotToolInfo[]
@@ -32,6 +39,8 @@ export interface OneBotToolCatalog {
   readonly builtinPlugin?: string
   /** Sidebar label of that plugin, so both surfaces show the same localized name. */
   readonly builtinPluginLabel?: OneBotLocaleLabel
+  /** Per-plugin grouped builtin tools observed across turns. */
+  readonly builtinGroups?: readonly OneBotBuiltinToolGroup[]
 }
 
 /** Facts and administrator actions the browser half asks for. */

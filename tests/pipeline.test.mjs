@@ -436,7 +436,23 @@ await test("matchCommand, notifyObservers, and collectSessionContext preserve or
 
   const matched = pipeline.matchCommand(event, rawEvent)
   assert.equal(matched?.handler.name, "imem")
+  assert.equal(matched?.isActive(), true)
+  assert.equal(matched?.matchFailed, undefined)
   assert.equal(await matched?.execute(), "ok")
+
+  // When a throwing handler is the only (or last unhandled) command, matchCommand returns matchFailed
+  const isolatedPipeline = new MessagePipeline({ warn: (msg) => warnings.push(msg) })
+  isolatedPipeline.useCommand({
+    name: "only-broken",
+    execution: "serial",
+    match() {
+      throw new Error("sole match failure")
+    }
+  })
+  const failedMatch = isolatedPipeline.matchCommand(event, rawEvent)
+  assert.equal(failedMatch?.handler.name, "only-broken")
+  assert.equal(failedMatch?.matchFailed, true)
+  assert.equal(failedMatch?.isActive(), false)
 
   const seenEvents = []
   let releaseSlowObserver
@@ -499,8 +515,8 @@ await test("matchCommand, notifyObservers, and collectSessionContext preserve or
   offP2()
   assert.equal(pipeline.sessionContextVersion, 5)
   assert.equal(await pipeline.collectSessionContext(event, rawEvent), undefined)
-  // 1 from broken-cmd + 2 from obs boom (sync + async) + 2 calls to broken sessionContext provider
-  assert.equal(warnings.length, 5)
+  // 2 from broken-cmd/only-broken + 2 from obs boom (sync + async) + 2 calls to broken sessionContext provider
+  assert.equal(warnings.length, 6)
 })
 
 await test("OneBotPipelineService auto-disposes all caller registrations on Cordis plugin unload / hot reload", async () => {
@@ -570,7 +586,8 @@ await test("OneBotPipelineService auto-disposes all caller registrations on Cord
   assert.equal(await pipeline.collectSessionContext(event, rawEvent), "child-memory")
   const turn1 = makeTurn(pipeline)
   await pipeline.runInbound(turn1)
-  await turn1.reply({ kind: "agent", text: "hi" })
+  assert.equal(turn1.signal.aborted, true)
+  await makeTurn(pipeline).reply({ kind: "agent", text: "hi" })
   assert.deepEqual(seen, ["child-observer", "child-in", "sibling-in", "child-out"])
 
   const versionBeforeDispose = pipeline.sessionContextVersion
@@ -583,8 +600,48 @@ await test("OneBotPipelineService auto-disposes all caller registrations on Cord
   assert.equal(await pipeline.collectSessionContext(event, rawEvent), undefined)
   const turn2 = makeTurn(pipeline)
   await pipeline.runInbound(turn2)
-  await turn2.reply({ kind: "agent", text: "hi" })
+  await makeTurn(pipeline).reply({ kind: "agent", text: "hi" })
   assert.deepEqual(seen, ["sibling-in"])
 
   await root.fiber.dispose()
+})
+
+await test("cleanup aborts ctx.signal, ignores post-cleanup ctx.reply(), and tracks command active state", async () => {
+  const warnings = []
+  const pipeline = new MessagePipeline({ warn: (msg) => warnings.push(msg) })
+  const delivered = []
+
+  pipeline.useInbound({
+    name: "agent",
+    stage: "agent",
+    async handle(ctx) {
+      assert.equal(ctx.signal.aborted, false)
+    }
+  })
+  pipeline.useOutbound({
+    name: "deliver",
+    stage: "deliver",
+    async handle(_ctx, payload) {
+      delivered.push(payload.text)
+    }
+  })
+
+  const turn = makeTurn(pipeline)
+  await pipeline.runInbound(turn)
+  assert.equal(turn.signal.aborted, true)
+  await turn.reply({ kind: "system", text: "too late" })
+  assert.deepEqual(delivered, [])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /after turn cleanup/)
+
+  const { event, rawEvent } = sampleEvent()
+  const offCmd = pipeline.useCommand({
+    name: "disposable-cmd",
+    execution: "preempt",
+    match: () => async () => "pong"
+  })
+  const matched = pipeline.matchCommand(event, rawEvent)
+  assert.equal(matched?.isActive(), true)
+  offCmd()
+  assert.equal(matched?.isActive(), false)
 })

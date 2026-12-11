@@ -164,8 +164,9 @@ pctx.onebotPipeline.useInbound({
 - **上下文分层归位**：用户原话/图片属于 `durableBlocks`，引用/时间/群聊积压属于 `contextBlocks`（两者回合后均保留）；单轮召回记忆与临时提示务必写入 `ephemeralBlocks`，由 `AgentTerminalHandler` 在回合后通过 `replaceVisibleContext` 统一剥离。
 - **跨阶段共享状态用 `createAttrKey`**：以 `Symbol` 隔离，避免不同插件字符串键冲突。
 - **每个 Handler 最多调用一次 `next()`**：重复调用会立即以致命错误中止整条链路；在 `guard` 阶段短路时可先 `await ctx.reply({ kind: "system", text: "..." })` 再直接 `return`（不调 `next()`）。
-- **清理顺序**：`onCleanup` 按 LIFO 逆序在回合退出或异常时自动执行，即使其中某个清理函数抛错也会继续执行剩余清理器。
-- **错误策略**：`gate` / `guard` / `agent` 默认 `fail-closed`，`enrich` 默认 `fail-open`；上游 `fail-open` 不会吞掉下游 `fail-closed` 错误。
+- **不要吞掉 `next()` 的异常**：不要在 Handler 中使用 `try { await next() } catch {}` 捕获并吞掉下游抛出的错误；如需收尾请使用 `ctx.onCleanup()` 或 `try / finally`。
+- **清理顺序**：`onCleanup` 按 LIFO 逆序在回合退出或异常时自动执行，即使其中某个清理函数抛错也会继续执行剩余清理器；清理完成后会中止 `ctx.signal` 并忽略后续 `ctx.reply()` 调用。
+- **错误策略**：`gate` / `guard` / `agent` 默认 `fail-closed`，`enrich` 默认 `fail-open`（内置 `onebot:context-enrich` 为构建基础上下文而显式设为 `fail-closed`）；上游 `fail-open` 不会吞掉下游 `fail-closed` 错误。
 
 ---
 
@@ -189,7 +190,8 @@ pctx.onebotPipeline.useOutbound({
 开发约束：
 
 - 尽量显式声明 `acceptKinds: ["agent"]`（省略时同时匹配 `"agent"` 与 `"system"`），避免改写其他插件发出的系统短路提示。
-- `transform` 默认 `fail-open`，`format` / `deliver` 默认 `fail-closed`；如需跳过特定阶段可向 `payload.skipStages` 添加阶段名（如 `payload.skipStages.add("format")`）。
+- `transform` 默认 `fail-open`，`format` / `deliver` 默认 `fail-closed`（同样不要在 `transform` 中自行 `try { await next() } catch {}` 吞掉下游异常）；如需跳过特定阶段可向 `payload.skipStages` 添加阶段名（如 `payload.skipStages.add("format")`）。
+- 若调用方已在 `ctx.reply({ parts: [...] })` 中提供非空分段，或 `transform` 已填充 `payload.parts`，`format` 会保留自定义分段并仅做群聊 `[at:ID]` 解析与空白清理，不再重复触发 `segmentedReplyParts`。
 - 如需在对话回复中发送合并转发，可填充 `payload.forwardNodes` 与 `payload.fallbackText`；`format` 阶段会直接放行给 `deliver`，发送失败自动按 `fallbackText` 降级。
 - 需要让出站回复免于写入记忆或触发观测时，将 `payload.observe` 设为 `false`（`kind: "system"` 默认即 `false`）。
 

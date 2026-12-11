@@ -35,7 +35,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Command | `onebot:session-control` | — | `-100` | — | 内置 `/new`（`execution: "serial"`），按 `commandNewRoles` / `commandAdminIds` 鉴权并归档当前会话 |
 | Inbound | `onebot:trigger-gate` | `gate` | `0` | `fail-closed` | 校验唤醒条件（未触发时写入 `groupContext` 并短路）与非空正文/图片 |
-| Inbound | `onebot:context-enrich` | `enrich` | `-100` | `fail-closed` | 填充 `durableBlocks`（正文 + 入站图片）与 `contextBlocks`（引用消息 + 发言人/时间提醒 + 群聊积压） |
+| Inbound | `onebot:context-enrich` | `enrich` | `-100` | `fail-closed`（显式） | 填充 `durableBlocks`（正文 + 入站图片）与 `contextBlocks`（引用消息 + 发言人/时间提醒 + 群聊积压）；基础报文构筑失败必须中止回合 |
 | Inbound | `onebot:agent-terminal` | `agent` | `0` | `fail-closed` | 获取/准备会话、注册带活体与归属保护的单轮工具、执行 `agent.followup` → `whenIdle` → 按需 `replaceVisibleContext` → 触发 `ctx.reply` |
 | Outbound | `onebot:reply-format` | `format` | `0` | `fail-closed` | 非空 `forwardNodes` 直接放行；否则群聊解析/剥离 `[at:ID]`、规范化文本/图片（上限 4）/提及（上限 5）、丢弃空回复、按配置切分写入 `payload.parts` |
 | Outbound | `onebot:deliver` | `deliver` | `0` | `fail-closed` | 复用 `OneBotSender` 发送合并转发（失败按 `fallbackText` 降级）或按 `payload.parts` 分段发送与可取消停顿，并在 `observe === true` 且回执确认时广播 `onSendConfirmed` |
@@ -144,7 +144,8 @@ flowchart TD
 `MessagePipeline` 在单次链路上维护共享的 `DownstreamFatalState`：
 
 - 一旦下游以 `fail-closed` 拒绝（或任何 Handler 重复调用 `next()`），立即将错误标记为 `fatal`；
-- 异常沿洋葱栈回卷经过上游 `fail-open` Handler 时，若 `fatal.has === true`，直接原样重新抛出 `fatal.error`，既不吞错、也不把错误误记到上游 Handler 的警告日志上。
+- 异常沿洋葱栈回卷经过上游 `fail-open` Handler 时，若 `fatal.has === true`，直接原样重新抛出 `fatal.error`，既不吞错、也不把错误误记到上游 Handler 的警告日志上；
+- **开发约束**：外部 Handler 不要自行写 `try { await next() } catch {}` 吞掉下游异常，否则会破坏上述防吞保障并使 `fatal` 状态残留至后续异常处理；如需收尾清理，请使用 `ctx.onCleanup()` 或 `try / finally`。
 
 ---
 

@@ -19,6 +19,7 @@ import {
 } from '../config/field-schema'
 import { styles } from './styles'
 import type { GroupSpec } from '../config/fields'
+import type { OneBotBuiltinToolGroup, OneBotLocaleLabel } from '../gateway'
 import type { ModelCatalogResult, SettingsController, ToolCatalogResult } from './controller'
 
 /** How often the strip re-reads the host while the page is visible. */
@@ -237,17 +238,30 @@ function OneBotSettingsPage(props: {
       ? t('modelCatalogFailed', { message: catalog.message })
       : undefined
   const toolsFailure = tools !== undefined && !tools.ok ? tools.message : undefined
-  // The memory plugin names its own tools group; reuse the locale entry its
-  // sidebar entry renders so both surfaces show the same translated name.
-  const builtinPluginTitle = (() => {
-    if (tools?.ok !== true) return undefined
-    const label = tools.value.builtinPluginLabel
+  // Plugins name their own tool groups; reuse the locale entry each plugin's
+  // sidebar renders so both surfaces show the same translated name.
+  const resolvePluginTitle = (
+    plugin: string | undefined,
+    label: OneBotLocaleLabel | undefined
+  ): string | undefined => {
     if (label !== undefined) {
       const text = props.translate?.(label.namespace, label.key)
       if (text !== undefined) return text
     }
-    return tools.value.builtinPlugin
-  })()
+    return plugin
+  }
+  const currentTools = tools as ToolCatalogResult | undefined
+  const builtinPluginTitle =
+    currentTools?.ok === true
+      ? resolvePluginTitle(currentTools.value.builtinPlugin, currentTools.value.builtinPluginLabel)
+      : undefined
+  const builtinGroups =
+    currentTools?.ok === true && currentTools.value.builtinGroups !== undefined
+      ? currentTools.value.builtinGroups.map((group: OneBotBuiltinToolGroup) => ({
+          title: resolvePluginTitle(group.plugin, group.label),
+          tools: group.tools
+        }))
+      : undefined
   // The transport-mode menu decides which connection fields are worth showing:
   // forward mode never reads the listen triple, server modes never read the peer URL.
   const mode = ((Object.hasOwn(draft, 'transport') ? draft.transport : values.transport) ??
@@ -520,6 +534,7 @@ function OneBotSettingsPage(props: {
               catalog={tools?.ok === true ? tools.value.tools : undefined}
               builtin={tools?.ok === true ? tools.value.builtin : undefined}
               builtinPlugin={builtinPluginTitle}
+              builtinGroups={builtinGroups}
               disabledBuiltin={blockedBuiltinOf()}
               failure={toolsFailure}
               onToggle={toggleTool}

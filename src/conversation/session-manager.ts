@@ -37,7 +37,7 @@ import {
   type OneBotSessionSummary,
   type StoredSessionEvent
 } from "./session-admin"
-import type { OneBotLocaleLabel, OneBotToolCatalog, OneBotToolInfo } from "../gateway"
+import type { OneBotBuiltinToolGroup, OneBotToolCatalog, OneBotToolInfo } from "../gateway"
 import { readCachedToolCatalog, writeCachedToolCatalog } from "./tool-catalog"
 import type { OneBotConfig } from "../config/fields"
 import type { MessagePipeline } from "../pipeline/pipeline"
@@ -119,12 +119,8 @@ export class SessionManager {
   private readonly systemRoleWarned = new Set<string>()
   /** Host globals the preset layer gives an agent, for the allowlist picker. */
   private hostToolsCache: readonly OneBotToolInfo[] | undefined
-  /** Plugin-contributed per-turn tools observed on the pipeline; always available unless disabled. */
-  private builtinTools: readonly OneBotToolInfo[] = []
-  /** Display name of the plugin contributing tools, shown as the group title. */
-  private builtinPlugin: string | undefined
-  /** Sidebar locale entry of that plugin, resolved in the browser. */
-  private builtinPluginLabel: OneBotLocaleLabel | undefined
+  /** Plugin-contributed per-turn tools observed on the pipeline, keyed by plugin name. */
+  private readonly builtinGroups = new Map<string, OneBotBuiltinToolGroup>()
   private stopped = true
 
   constructor(private readonly deps: SessionManagerDeps) {}
@@ -140,9 +136,25 @@ export class SessionManager {
       void readCachedToolCatalog().then((catalog) => {
         if (catalog === undefined) return
         if (this.hostToolsCache === undefined) this.hostToolsCache = catalog.tools
-        if (this.builtinTools.length === 0) this.builtinTools = catalog.builtin
-        this.builtinPlugin = this.builtinPlugin ?? catalog.builtinPlugin
-        this.builtinPluginLabel = this.builtinPluginLabel ?? catalog.builtinPluginLabel
+        const cachedGroups =
+          catalog.builtinGroups ??
+          (catalog.builtin.length > 0
+            ? [
+                {
+                  ...(catalog.builtinPlugin === undefined ? {} : { plugin: catalog.builtinPlugin }),
+                  ...(catalog.builtinPluginLabel === undefined
+                    ? {}
+                    : { label: catalog.builtinPluginLabel }),
+                  tools: catalog.builtin
+                }
+              ]
+            : [])
+        for (const group of cachedGroups) {
+          const pluginKey = group.plugin ?? ""
+          if (!this.builtinGroups.has(pluginKey)) {
+            this.builtinGroups.set(pluginKey, group)
+          }
+        }
       })
     }
   }
@@ -340,33 +352,53 @@ export class SessionManager {
 
   /** The catalog the settings page offers, empty until an agent has been built. */
   toolCatalog(): OneBotToolCatalog {
+    const groups = [...this.builtinGroups.values()]
+    const seenNames = new Set<string>()
+    const builtin: OneBotToolInfo[] = []
+    for (const group of groups) {
+      for (const tool of group.tools) {
+        if (seenNames.has(tool.name)) continue
+        seenNames.add(tool.name)
+        builtin.push(tool)
+      }
+    }
+    const primary = groups[0]
     return {
       tools: this.hostToolsCache ?? [],
-      builtin: this.builtinTools,
-      ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
-      ...(this.builtinPluginLabel === undefined
-        ? {}
-        : { builtinPluginLabel: this.builtinPluginLabel })
+      builtin,
+      ...(primary?.plugin === undefined ? {} : { builtinPlugin: primary.plugin }),
+      ...(primary?.label === undefined ? {} : { builtinPluginLabel: primary.label }),
+      ...(groups.length === 0 ? {} : { builtinGroups: groups })
     }
   }
 
-  /** Remember the plugin-contributed tools registered for a turn so the settings page can list them. */
+  /** Remember plugin-contributed tools per plugin so multiple plugins do not overwrite each other. */
   noteToolGroups(groups: readonly PromptToolGroup[]): void {
-    const flattened: OneBotToolInfo[] = []
-    let plugin: string | undefined
-    let label: OneBotLocaleLabel | undefined
+    const perTurn = new Map<string, OneBotBuiltinToolGroup>()
     for (const group of groups) {
       if (group.tools.length === 0) continue
-      if (plugin === undefined && group.plugin !== undefined) plugin = group.plugin
-      if (label === undefined && group.label !== undefined) label = group.label
-      for (const tool of group.tools) {
-        flattened.push({ name: tool.name, description: tool.description })
+      const pluginKey = group.plugin ?? ""
+      const existing = perTurn.get(pluginKey)
+      const prev = this.builtinGroups.get(pluginKey)
+      const mergedTools = new Map<string, OneBotToolInfo>()
+      for (const tool of existing?.tools ?? []) {
+        mergedTools.set(tool.name, tool)
       }
+      for (const tool of group.tools) {
+        mergedTools.set(tool.name, { name: tool.name, description: tool.description })
+      }
+      const plugin = group.plugin ?? existing?.plugin ?? prev?.plugin
+      const label = existing?.label ?? group.label ?? prev?.label
+      perTurn.set(pluginKey, {
+        ...(plugin === undefined ? {} : { plugin }),
+        ...(label === undefined ? {} : { label }),
+        tools: [...mergedTools.values()]
+      })
     }
-    if (flattened.length === 0) return
-    this.builtinTools = flattened
-    this.builtinPlugin = plugin ?? this.builtinPlugin
-    this.builtinPluginLabel = label ?? this.builtinPluginLabel
+    if (perTurn.size === 0) return
+    for (const [pluginKey, mergedGroup] of perTurn) {
+      this.builtinGroups.set(pluginKey, mergedGroup)
+    }
     this.cacheCatalog()
   }
 
@@ -645,14 +677,7 @@ export class SessionManager {
 
   private cacheCatalog(): void {
     if (this.hostToolsCache === undefined) return
-    void writeCachedToolCatalog({
-      tools: this.hostToolsCache,
-      builtin: this.builtinTools,
-      ...(this.builtinPlugin === undefined ? {} : { builtinPlugin: this.builtinPlugin }),
-      ...(this.builtinPluginLabel === undefined
-        ? {}
-        : { builtinPluginLabel: this.builtinPluginLabel })
-    })
+    void writeCachedToolCatalog(this.toolCatalog())
   }
 
   private captureToolCatalog(scopeCtx: Context | undefined): void {

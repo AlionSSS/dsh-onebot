@@ -7,7 +7,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { sessionWorkspaceDirectory } from "./session-workspace"
-import type { OneBotLocaleLabel, OneBotToolCatalog, OneBotToolInfo } from "../gateway"
+import type {
+  OneBotBuiltinToolGroup,
+  OneBotLocaleLabel,
+  OneBotToolCatalog,
+  OneBotToolInfo
+} from "../gateway"
 
 function catalogFile(): string {
   return join(sessionWorkspaceDirectory(), ".tool-catalog.json")
@@ -30,6 +35,25 @@ function localeLabel(value: unknown): OneBotLocaleLabel | undefined {
   return typeof namespace === "string" && typeof key === "string" ? { namespace, key } : undefined
 }
 
+function builtinGroupList(value: unknown): OneBotBuiltinToolGroup[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const groups: OneBotBuiltinToolGroup[] = []
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue
+    const raw = entry as Record<string, unknown>
+    const tools = toolList(raw.tools)
+    if (tools.length === 0) continue
+    const plugin = typeof raw.plugin === "string" ? raw.plugin : undefined
+    const label = localeLabel(raw.label)
+    groups.push({
+      ...(plugin === undefined ? {} : { plugin }),
+      ...(label === undefined ? {} : { label }),
+      tools
+    })
+  }
+  return groups.length > 0 ? groups : undefined
+}
+
 /** The cached catalog, or undefined when the file is absent or malformed. */
 export async function readCachedToolCatalog(): Promise<OneBotToolCatalog | undefined> {
   try {
@@ -38,11 +62,13 @@ export async function readCachedToolCatalog(): Promise<OneBotToolCatalog | undef
     const builtin = toolList(parsed.builtin)
     const builtinPlugin = typeof parsed.builtinPlugin === "string" ? parsed.builtinPlugin : undefined
     const builtinPluginLabel = localeLabel(parsed.builtinPluginLabel)
+    const builtinGroups = builtinGroupList(parsed.builtinGroups)
     if (
       tools.length === 0 &&
       builtin.length === 0 &&
       builtinPlugin === undefined &&
-      builtinPluginLabel === undefined
+      builtinPluginLabel === undefined &&
+      builtinGroups === undefined
     ) {
       return undefined
     }
@@ -50,7 +76,8 @@ export async function readCachedToolCatalog(): Promise<OneBotToolCatalog | undef
       tools,
       builtin,
       ...(builtinPlugin === undefined ? {} : { builtinPlugin }),
-      ...(builtinPluginLabel === undefined ? {} : { builtinPluginLabel })
+      ...(builtinPluginLabel === undefined ? {} : { builtinPluginLabel }),
+      ...(builtinGroups === undefined ? {} : { builtinGroups })
     }
   } catch {
     return undefined

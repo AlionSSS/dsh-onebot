@@ -143,7 +143,7 @@ export interface BuiltinHandlerDeps {
   readonly sender: OneBotSender
   readonly sessionManager: SessionManager
   readonly groupContext: GroupContext
-  readonly quotedContext: (event: OneBotMessageEvent) => Promise<string | undefined>
+  readonly quotedContext: (event: OneBotMessageEvent, signal?: AbortSignal) => Promise<string | undefined>
   readonly trace: (message: string) => void
   readonly traceDrop: (event: OneBotMessageEvent, reason: string) => void
   readonly warnVisible: (message: string) => void
@@ -211,7 +211,8 @@ export function createContextEnrichHandler(deps: BuiltinHandlerDeps): InboundHan
     onError: "fail-closed",
     async handle(ctx, next) {
       const config = deps.source()
-      const quoted = await deps.quotedContext(ctx.event)
+      const quoted = await deps.quotedContext(ctx.event, ctx.signal)
+      if (ctx.signal.aborted) return
       const bodyText =
         quoted === undefined
           ? messageContent(ctx.event, config.commandPrefix)
@@ -307,7 +308,7 @@ export function createAgentTerminalHandler(deps: BuiltinHandlerDeps): InboundHan
           for (const dispose of disposers) dispose()
           disposers.length = 0
           deps.ctx.logger.warn(
-            `onebot: memory tools unavailable: ${error instanceof Error ? error.message : String(error)}`
+            `onebot: plugin tools unavailable: ${error instanceof Error ? error.message : String(error)}`
           )
         }
       }
@@ -397,23 +398,39 @@ export function createReplyFormatHandler(deps: BuiltinHandlerDeps): OutboundHand
         return
       }
       const config = deps.source()
-      if (ctx.event.message_type === "group" && typeof payload.text === "string") {
-        const parsed = extractMentions(payload.text)
-        payload.text = parsed.text
+      const extractGroupMentions = (raw: string): string => {
+        if (ctx.event.message_type !== "group") return raw
+        const parsed = extractMentions(raw)
         if (config.modelMentions && parsed.ids.length > 0) {
-          payload.mentions = [...payload.mentions, ...parsed.ids]
+          payload.mentions.push(...parsed.ids)
         }
+        return parsed.text
+      }
+      if (typeof payload.text === "string") {
+        payload.text = extractGroupMentions(payload.text)
+      }
+      let customParts: string[] | undefined
+      if (payload.parts !== undefined) {
+        const normalizedParts = payload.parts
+          .filter((part): part is string => typeof part === "string")
+          .map((part) => extractGroupMentions(part).trim())
+          .filter((part) => part !== "")
+        if (normalizedParts.length > 0) customParts = normalizedParts
       }
       const text = typeof payload.text === "string" ? payload.text.trim() : ""
       const images = normalizeImages(payload.images)
       const mentions = mentionIds(payload.mentions)
-      if (text === "" && images.length === 0) return
+      if (text === "" && customParts === undefined && images.length === 0) return
 
       payload.text = text === "" ? undefined : text
       payload.images = images
       payload.mentions = mentions
       payload.parts =
-        payload.text === undefined ? undefined : segmentedReplyParts(payload.text, config)
+        customParts !== undefined
+          ? customParts
+          : payload.text === undefined
+            ? undefined
+            : segmentedReplyParts(payload.text, config)
       await next()
     }
   }

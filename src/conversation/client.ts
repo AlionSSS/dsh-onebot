@@ -108,7 +108,8 @@ export class OneBotClient {
       sender: this.sender,
       sessionManager: this.sessionManager,
       groupContext: this.groupContext,
-      quotedContext: (event: OneBotMessageEvent) => this.quotedContext(event),
+      quotedContext: (event: OneBotMessageEvent, signal?: AbortSignal) =>
+        this.quotedContext(event, signal),
       trace,
       traceDrop: (event: OneBotMessageEvent, reason: string) => this.traceDrop(event, reason),
       warnVisible: warn
@@ -250,6 +251,10 @@ export class OneBotClient {
     if (config.commandGovernance) {
       const matched = this.pipeline.matchCommand(event, observed)
       if (matched !== undefined) {
+        if (matched.matchFailed) {
+          this.traceDrop(event, `command "${matched.handler.name}" match failed`)
+          return
+        }
         if (event.message_type === "private" && event.sub_type !== "friend") {
           this.traceDrop(event, "private command outside a friend chat")
           return
@@ -271,15 +276,25 @@ export class OneBotClient {
           const response = this.runCommand(matched.handler.name, matched.execute)
           this.queue.enqueue(key, async () => {
             const reply = await response
-            if (reply !== undefined && !this.stopped && replyAllowed(event, this.source())) {
+            if (
+              reply !== undefined &&
+              !this.stopped &&
+              matched.isActive() &&
+              replyAllowed(event, this.source())
+            ) {
               await this.sender.deliverCommandReply(event, reply, parentSignal)
             }
           })
         } else {
           this.queue.enqueue(key, async () => {
-            if (this.stopped) return
+            if (this.stopped || !matched.isActive()) return
             const reply = await this.runCommand(matched.handler.name, matched.execute)
-            if (reply !== undefined && !this.stopped && replyAllowed(event, this.source())) {
+            if (
+              reply !== undefined &&
+              !this.stopped &&
+              matched.isActive() &&
+              replyAllowed(event, this.source())
+            ) {
               await this.sender.deliverCommandReply(event, reply, parentSignal)
             }
           })
@@ -350,14 +365,17 @@ export class OneBotClient {
    * Resolve the message the sender quoted via `get_msg`. Platforms that omit the
    * API or return no usable content leave the `[reply:id]` marker in place.
    */
-  private async quotedContext(event: OneBotMessageEvent): Promise<string | undefined> {
+  private async quotedContext(
+    event: OneBotMessageEvent,
+    signal?: AbortSignal
+  ): Promise<string | undefined> {
     const id = quotedMessageId(event)
     if (id === undefined) return undefined
     try {
       const result = await this.transport.request(
         "get_msg",
         { message_id: id },
-        this.stopController?.signal
+        signal ?? this.stopController?.signal
       )
       const data = result?.data
       if (data === null || typeof data !== "object") return undefined

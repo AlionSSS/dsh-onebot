@@ -37,6 +37,7 @@ const OUTBOUND_STAGE_RANK: Record<OutboundStage, number> = {
 interface RegisteredEntry<T> {
   readonly seq: number
   readonly item: T
+  active: boolean
 }
 
 interface DownstreamFatalState {
@@ -57,21 +58,26 @@ function errorMessage(err: unknown): string {
   return String(err)
 }
 
+function sortEntryRecords<T extends { readonly order?: number }>(
+  entries: readonly RegisteredEntry<T>[],
+  stageRank?: (item: T) => number
+): RegisteredEntry<T>[] {
+  return [...entries].sort((a, b) => {
+    if (stageRank !== undefined) {
+      const rankDiff = stageRank(a.item) - stageRank(b.item)
+      if (rankDiff !== 0) return rankDiff
+    }
+    const orderDiff = (a.item.order ?? 0) - (b.item.order ?? 0)
+    if (orderDiff !== 0) return orderDiff
+    return a.seq - b.seq
+  })
+}
+
 function sortEntries<T extends { readonly order?: number }>(
   entries: readonly RegisteredEntry<T>[],
   stageRank?: (item: T) => number
 ): T[] {
-  return [...entries]
-    .sort((a, b) => {
-      if (stageRank !== undefined) {
-        const rankDiff = stageRank(a.item) - stageRank(b.item)
-        if (rankDiff !== 0) return rankDiff
-      }
-      const orderDiff = (a.item.order ?? 0) - (b.item.order ?? 0)
-      if (orderDiff !== 0) return orderDiff
-      return a.seq - b.seq
-    })
-    .map((entry) => entry.item)
+  return sortEntryRecords(entries, stageRank).map((entry) => entry.item)
 }
 
 function createEmptyPrompt(): PromptState {
@@ -149,7 +155,11 @@ class TurnContextImpl implements TurnContext {
     return this.confirmationContext
   }
 
-  reply(input: OutboundInput): Promise<void> {
+  async reply(input: OutboundInput): Promise<void> {
+    if (this.cleaned) {
+      this.warn("onebot: ignored ctx.reply() after turn cleanup")
+      return
+    }
     return this.dispatchReply(this, input)
   }
 
@@ -176,6 +186,9 @@ class TurnContextImpl implements TurnContext {
       }
     }
     this.cleanups.length = 0
+    if (!this.controller.signal.aborted) {
+      this.controller.abort("onebot: turn finished")
+    }
   }
 }
 
@@ -373,13 +386,26 @@ export class MessagePipeline {
     event: OneBotMessageEvent,
     rawEvent: Readonly<Record<string, unknown>>
   ): MatchedCommand | undefined {
-    const handlers = sortEntries(this.commandEntries)
-    for (const handler of handlers) {
+    const entries = sortEntryRecords(this.commandEntries)
+    let failedHandler: CommandHandler | undefined
+    for (const entry of entries) {
+      const handler = entry.item
       try {
         const execute = handler.match(event, rawEvent)
-        if (execute !== undefined) return { handler, execute }
+        if (execute !== undefined) {
+          return { handler, execute, isActive: () => entry.active }
+        }
       } catch (err) {
+        failedHandler ??= handler
         this.warn(`onebot: command handler "${handler.name}" match failed: ${errorMessage(err)}`)
+      }
+    }
+    if (failedHandler !== undefined) {
+      return {
+        handler: failedHandler,
+        execute: async () => undefined,
+        isActive: () => false,
+        matchFailed: true
       }
     }
     return undefined
@@ -445,12 +471,11 @@ export class MessagePipeline {
   }
 
   private register<T>(list: RegisteredEntry<T>[], item: T): () => void {
-    const entry: RegisteredEntry<T> = { seq: ++this.seq, item }
+    const entry: RegisteredEntry<T> = { seq: ++this.seq, item, active: true }
     list.push(entry)
-    let active = true
     return () => {
-      if (!active) return
-      active = false
+      if (!entry.active) return
+      entry.active = false
       const idx = list.indexOf(entry)
       if (idx !== -1) list.splice(idx, 1)
     }
