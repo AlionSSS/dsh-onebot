@@ -388,11 +388,16 @@ export class MessagePipeline {
   /** Broadcast an observer callback to all registered observers, isolating failures. */
   async notifyObservers(invoke: (observer: OneBotObserver) => unknown): Promise<void> {
     const observers = this.observerEntries.map((entry) => entry.item)
-    for (const observer of observers) {
+    const results = observers.map((observer) => {
       try {
-        await invoke(observer)
+        return Promise.resolve(invoke(observer))
       } catch (err) {
-        this.warn(`onebot: observer hook failed: ${errorMessage(err)}`)
+        return Promise.reject(err)
+      }
+    })
+    for (const outcome of await Promise.allSettled(results)) {
+      if (outcome.status === "rejected") {
+        this.warn(`onebot: observer hook failed: ${errorMessage(outcome.reason)}`)
       }
     }
   }

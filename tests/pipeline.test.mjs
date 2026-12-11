@@ -439,18 +439,38 @@ await test("matchCommand, notifyObservers, and collectSessionContext preserve or
   assert.equal(await matched?.execute(), "ok")
 
   const seenEvents = []
+  let releaseSlowObserver
+  const slowObserverGate = new Promise((resolve) => {
+    releaseSlowObserver = resolve
+  })
+  const syncOrder = []
   pipeline.useObserver({
     onEvent() {
+      syncOrder.push("sync-throw")
       throw new Error("obs boom")
     }
   })
   pipeline.useObserver({
+    async onEvent() {
+      syncOrder.push("slow-start")
+      await slowObserverGate
+      syncOrder.push("slow-end")
+      throw new Error("obs async boom")
+    }
+  })
+  pipeline.useObserver({
     onEvent(raw) {
+      syncOrder.push("fast")
       seenEvents.push(raw)
     }
   })
-  await pipeline.notifyObservers((obs) => obs.onEvent?.(rawEvent))
+  const notifyPromise = pipeline.notifyObservers((obs) => obs.onEvent?.(rawEvent))
+  // All observers must have started synchronously without waiting on the slow observer.
+  assert.deepEqual(syncOrder, ["sync-throw", "slow-start", "fast"])
   assert.deepEqual(seenEvents, [rawEvent])
+  releaseSlowObserver()
+  await notifyPromise
+  assert.deepEqual(syncOrder, ["sync-throw", "slow-start", "fast", "slow-end"])
 
   assert.equal(pipeline.sessionContextVersion, 0)
   const offP1 = pipeline.useSessionContext({
@@ -479,8 +499,8 @@ await test("matchCommand, notifyObservers, and collectSessionContext preserve or
   offP2()
   assert.equal(pipeline.sessionContextVersion, 5)
   assert.equal(await pipeline.collectSessionContext(event, rawEvent), undefined)
-  // 1 from broken-cmd + 1 from obs boom + 2 calls to broken sessionContext provider
-  assert.equal(warnings.length, 4)
+  // 1 from broken-cmd + 2 from obs boom (sync + async) + 2 calls to broken sessionContext provider
+  assert.equal(warnings.length, 5)
 })
 
 await test("OneBotPipelineService auto-disposes all caller registrations on Cordis plugin unload / hot reload", async () => {
