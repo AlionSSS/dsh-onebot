@@ -275,11 +275,34 @@ await test("DSH settings update reconnects transport and an existing session res
           user_id: 7,
           message_id: 122,
           time: 3
+        },
+        {
+          post_type: "notice",
+          notice_type: "notify",
+          sub_type: "poke",
+          self_id: 42,
+          group_id: 8,
+          user_id: 7,
+          target_id: 42,
+          time: 4
+        },
+        {
+          post_type: "notice",
+          notice_type: "notify",
+          sub_type: "poke",
+          self_id: 42,
+          user_id: 7,
+          sender_id: 7,
+          target_id: 42,
+          time: 5
         }
       ]
       for (const event of rawEvents) sendFrame(event)
       newSocket.send(
         '{"post_type":"notice","notice_type":"friend_recall","self_id":42,"user_id":7,"message_id":9007199254740993}'
+      )
+      newSocket.send(
+        '{"post_type":"notice","notice_type":"notify","sub_type":"poke","self_id":42,"user_id":7,"sender_id":9007199254740993,"target_id":42}'
       )
       await flushFrames()
       assert.deepEqual(events.slice(0, -1), rawEvents)

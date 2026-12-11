@@ -1,6 +1,6 @@
 import type { OneBotId, OneBotSegment } from './types'
 
-const eventIdFields = ['self_id', 'user_id', 'group_id', 'target_id', 'message_id', 'operator_id']
+const eventIdFields = ['self_id', 'user_id', 'group_id', 'target_id', 'sender_id', 'message_id', 'operator_id']
 
 interface OneBotEventBase {
   post_type: string

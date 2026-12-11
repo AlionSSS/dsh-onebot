@@ -493,6 +493,16 @@ export class OneBotClient {
     void this.notifyObserver((observer) => observer.onEvent?.(observed))
     // Every wire event names the account it belongs to.
     if ("self_id" in event && isId(event.self_id)) this.selfId = String(event.self_id)
+    if (event.post_type === "notice" && event.notice_type === "notify" && event.sub_type === "poke") {
+      const hasGroup = isId(event.group_id)
+      const chat = hasGroup
+        ? `group ${String(event.group_id)}`
+        : `private ${isId(event.user_id) ? String(event.user_id) : "-"}`
+      const actorValue = hasGroup ? event.user_id : (isId(event.sender_id) ? event.sender_id : event.user_id)
+      const actor = isId(actorValue) ? String(actorValue) : "-"
+      const target = isId(event.target_id) ? String(event.target_id) : "-"
+      this.trace(`notice poke ${chat} actor=${actor} target=${target}`)
+    }
     if (!isMessageEvent(event) || event.post_type !== "message") return
     this.traceIngress(event)
     const config = this.source()
