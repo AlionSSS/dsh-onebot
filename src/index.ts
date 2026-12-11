@@ -64,6 +64,32 @@ export {
 export { registerOneBotStatusGateway } from "./gateway"
 export { createOneBotTransport } from "./protocol/transport"
 export { SerialQueue } from "./conversation/serial-queue"
+export { MessagePipeline } from "./pipeline/pipeline"
+export { OneBotPipelineService } from "./pipeline/service"
+export {
+  INBOUND_STAGES,
+  OUTBOUND_STAGES,
+  createAttrKey,
+  type AttrKey,
+  type CommandExecutionMode,
+  type CommandHandler,
+  type CreateTurnContextOptions,
+  type ErrorPolicy,
+  type InboundHandler,
+  type InboundStage,
+  type MatchedCommand,
+  type Next,
+  type OutboundHandler,
+  type OutboundInput,
+  type OutboundKind,
+  type OutboundPayload,
+  type OutboundStage,
+  type PipelineLogger,
+  type PromptState,
+  type PromptToolGroup,
+  type SessionContextProvider,
+  type TurnContext
+} from "./pipeline/types"
 export { imageAddressAllowed, imageHostAllowed, saveIncomingImages } from "./conversation/images"
 export {
   hasMutableRoute,
