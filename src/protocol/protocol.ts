@@ -16,6 +16,12 @@ export interface OneBotMessageEvent extends OneBotEventBase {
   self_id: string | number
   user_id: string | number
   group_id?: string | number
+  /**
+   * Group name attached by the gateway (SnowLuma and other OneBot v11
+   * implementations send it on every group message). Not part of the standard,
+   * so it stays optional and callers fall back to the group id.
+   */
+  group_name?: string
   message_id?: string | number
   message: string | OneBotSegment[]
   raw_message: string
@@ -540,9 +546,22 @@ export function sessionKey(event: OneBotMessageEvent): string {
 const senderLabelMaxChars = 40
 
 /**
+ * Member- and group-controlled text: control characters are dropped, the
+ * brackets and quotes this module wraps labels with are removed, and the length
+ * is capped, so a name can never break the framing around it.
+ */
+export function sanitizeLabel(raw: unknown, maxChars = senderLabelMaxChars): string {
+  if (typeof raw !== 'string') return ''
+  return raw
+    .replace(/\p{Cc}+/gu, ' ')
+    .replace(/[[\]"`]/g, '')
+    .trim()
+    .slice(0, maxChars)
+}
+
+/**
  * Labels a group message with its sender so a shared group session can still
- * attribute each turn. Nicknames are member-controlled text: control characters
- * are dropped, brackets removed, and the length capped.
+ * attribute each turn.
  */
 export function senderName(event: OneBotMessageEvent): string {
   const sender = event.raw.sender
@@ -552,11 +571,16 @@ export function senderName(event: OneBotMessageEvent): string {
       : isRecord(sender) && typeof sender.nickname === 'string'
         ? sender.nickname
         : ''
-  return raw
-    .replace(/\p{Cc}+/gu, ' ')
-    .replace(/[[\]]/g, '')
-    .trim()
-    .slice(0, senderLabelMaxChars)
+  return sanitizeLabel(raw)
+}
+
+/**
+ * The chat this event belongs to, named for the system prompt: a group's name,
+ * or the peer's nickname in a private chat (the sender of a private message is
+ * the peer). Empty when the gateway omits it, so callers fall back to the id.
+ */
+export function chatName(event: OneBotMessageEvent): string {
+  return event.message_type === 'group' ? sanitizeLabel(event.group_name) : senderName(event)
 }
 
 export function senderLabel(event: OneBotMessageEvent): string {

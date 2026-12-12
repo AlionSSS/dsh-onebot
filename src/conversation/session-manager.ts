@@ -10,7 +10,7 @@ import { SessionId } from "@deepseek-ai/dsh-session"
 import type {} from "@deepseek-ai/dsh-session-persistence"
 import type {} from "@deepseek-ai/dsh-system-prompt"
 import { scopeOf, scopeParentOf } from "@deepseek-ai/dsh-scope"
-import type { OneBotMessageEvent } from "../protocol/protocol"
+import { chatName, type OneBotMessageEvent } from "../protocol/protocol"
 import {
   hasMutableRoute,
   pinModelSelection,
@@ -55,6 +55,12 @@ export interface SessionEntry {
   restricted?: boolean
   /** Pinned session-level memory text rendered in the `onebot:session-memory` system prompt section. */
   sessionMemoryRef?: { current: string }
+  /**
+   * Chat name (group name or peer nickname) rendered by `onebot:message-source`.
+   * Refreshed from each turn's event, so a rename reaches the prompt on the next
+   * message that wakes the bot.
+   */
+  chatNameRef?: { current: string }
   /** Whether `sessionContext` has been lazily fetched for the current session lifecycle. */
   sessionMemoryLoaded?: boolean
   /** Latest `compaction/end` seq observed when `sessionMemoryRef` was populated. */
@@ -107,6 +113,17 @@ export function chatKeyOf(id: string): string {
   return id.replace(/~\d+$/, "")
 }
 
+/** Immutable chat identity captured by `onebot:message-source` without retaining the opening event. */
+interface PromptTarget {
+  readonly group: boolean
+  readonly id: string
+}
+
+function promptTargetOf(event: OneBotMessageEvent): PromptTarget {
+  const group = event.message_type === "group"
+  return { group, id: String(group ? event.group_id : event.user_id) }
+}
+
 /**
  * Owns DSH Agent session lifecycle, workspace grouping, model route pinning,
  * system prompt sections (including cached `useSessionContext`), and tool catalog.
@@ -116,6 +133,21 @@ export class SessionManager {
   private readonly sessionPromises = new Map<string, Promise<SessionEntry>>()
   /** Provider role compat patch: settled once set or present, retried otherwise. */
   private readonly systemRolePromises = new Map<string, Promise<SystemRoleOutcome>>()
+  /**
+   * Refs and disposer wired into a borrowed agent's prompt, keyed by the Agent
+   * that owns the scope. Registering the same section name twice in one scope
+   * throws, so a re-adoption after the cached entry was dropped must reuse these
+   * refs, and unloading this manager disposes them so a reloaded plugin can
+   * re-adopt the same live agent cleanly.
+   */
+  private readonly adoptedPrompts = new WeakMap<
+    object,
+    {
+      readonly sessionMemoryRef: { current: string }
+      readonly chatNameRef: { current: string }
+      readonly dispose: () => void
+    }
+  >()
   private readonly systemRoleWarned = new Set<string>()
   /** Host globals the preset layer gives an agent, for the allowlist picker. */
   private hostToolsCache: readonly OneBotToolInfo[] | undefined
@@ -345,6 +377,17 @@ export class SessionManager {
     if (this.stopped) throw new Error("onebot: client is stopped")
     if (signal.aborted) return false
 
+    // Every inbound message names the chat it belongs to, so the name is
+    // refreshed on each turn instead of waiting for the next compaction. The
+    // write costs nothing when nothing changed: an identical name renders
+    // identical text, so the system prompt and its prefix cache stay as they
+    // are. A message without a name (a gateway that omits `group_name`) keeps
+    // the name already known rather than blanking it.
+    if (entry.chatNameRef !== undefined) {
+      const next = chatName(event)
+      if (next !== "" && next !== entry.chatNameRef.current) entry.chatNameRef.current = next
+    }
+
     const compactionSeq = latestCompactionSeq(agent)
     const contextVersion = this.deps.pipeline.sessionContextVersion
     if (
@@ -366,6 +409,28 @@ export class SessionManager {
           `onebot: session context unavailable: ${error instanceof Error ? error.message : String(error)}`
         )
       }
+    }
+
+    // Install OneBot's prompt on a borrowed agent only after any in-flight UI
+    // turn has finished and the refs are populated, so an unrelated UI step
+    // never assembles a half-initialized prompt.
+    if (
+      entry.adopted === true &&
+      !this.adoptedPrompts.has(agent) &&
+      entry.sessionMemoryRef !== undefined &&
+      entry.chatNameRef !== undefined
+    ) {
+      const dispose = this.installPrompt(
+        agent.ctx,
+        promptTargetOf(event),
+        entry.sessionMemoryRef,
+        entry.chatNameRef
+      )
+      this.adoptedPrompts.set(agent, {
+        sessionMemoryRef: entry.sessionMemoryRef,
+        chatNameRef: entry.chatNameRef,
+        dispose
+      })
     }
 
     // A resumed session keeps the route its recorded request headers folded into the
@@ -588,11 +653,30 @@ export class SessionManager {
     // conversation it still owns is adopted.
     const live = this.deps.ctx.agents.get?.(sessionId)
     if (live !== undefined && exists) {
+      // The borrowed Agent was built by the DSH surface with the host's preset
+      // prompt: no persona, no channel briefing, no memory, and none of the
+      // OneBot-only filtering. Wire the same refs here and install the sections
+      // in `prepareForTurn` once the agent is idle and memory is populated;
+      // disposing this entry removes only our prompt registrations, never the
+      // host-owned agent.
+      const known = this.adoptedPrompts.get(live)
+      const sessionMemoryRef = known?.sessionMemoryRef ?? { current: "" }
+      const chatNameRef = known?.chatNameRef ?? { current: chatName(event) }
       const entry: SessionEntry = {
         sessionId: id,
-        handle: { agent: live, dispose: async () => {} },
+        handle: {
+          agent: live,
+          dispose: async () => {
+            const installed = this.adoptedPrompts.get(live)
+            if (installed === undefined) return
+            this.adoptedPrompts.delete(live)
+            installed.dispose()
+          }
+        },
         adopted: true,
-        scope: live.ctx
+        scope: live.ctx,
+        sessionMemoryRef,
+        chatNameRef
       }
       this.deps.trace(`open ${key}: adopted the live agent of the stored conversation`)
       this.sessions.set(key, entry)
@@ -605,6 +689,7 @@ export class SessionManager {
 
     let setupScope: Context | undefined
     const sessionMemoryRef = { current: "" }
+    const chatNameRef = { current: chatName(event) }
     const setup: AgentSetup = (agentCtx, agent) => {
       setupScope = agentCtx
       // A host with a mutable route pins the configured model itself, so the reference
@@ -615,45 +700,12 @@ export class SessionManager {
         const selected: ModelSelectionRef = { current: selection, assembled: undefined }
         installModelSelection(agentCtx, selected)
       }
-      // The persona is per-bot configuration, so it is a scoped section read on every
-      // assembly: saving a new value applies from the next message without a new session.
-      agentCtx.systemPrompt.section({
-        name: "onebot:persona",
-        order: 10201,
-        text: () => this.deps.source().persona.trim(),
-        interpolate: false
-      })
       // The tool mask is applied on the first turn, where the agent scope and
       // the parent catalog are both resolvable; see applyToolRestriction.
       this.captureToolCatalog(agentCtx)
-      // Channel facts and chat etiquette are operating rules rather than
-      // conversation, so they belong to the system prompt; `context()` would
-      // land them in the user-role runtime snapshot. Ordering right after the
-      // persona keeps the configured voice ahead of the rules it governs.
-      agentCtx.systemPrompt.section({
-        name: "onebot:message-source",
-        order: 10202,
-        text: () => this.briefing(event),
-        interpolate: false
-      })
-      agentCtx.systemPrompt.section({
-        name: "onebot:session-memory",
-        order: 10203,
-        text: () => sessionMemoryRef.current,
-        interpolate: false
-      })
-      // Read on every assembly, so toggling the switch applies from the next
-      // message of the same session. Off by default: keep only OneBot's own
-      // sections so the chat prompt is the persona and briefing; tool schemas
-      // stay host-owned.
-      agentCtx.on("system-prompt/assemble", async (assembly, _context, next) => {
-        const resolved = await next()
-        if (this.deps.source().keepDshPrompt) return resolved
-        return {
-          ...resolved,
-          sections: resolved.sections.filter((section) => section.name.startsWith("onebot:"))
-        }
-      })
+      // The prompt sections and their filter are shared with adopted agents, so
+      // an owned and a borrowed turn assemble the same system prompt.
+      this.installPrompt(agentCtx, promptTargetOf(event), sessionMemoryRef, chatNameRef)
     }
 
     const options = {
@@ -721,6 +773,7 @@ export class SessionManager {
       sessionId: id,
       handle,
       sessionMemoryRef,
+      chatNameRef,
       ...(setupScope === undefined ? {} : { scope: setupScope })
     }
     this.sessions.set(key, entry)
@@ -750,16 +803,83 @@ export class SessionManager {
   }
 
   /**
+   * Register the OneBot prompt on an agent scope: the persona, the channel
+   * briefing, the cached session memory, and the filter that hides the host's
+   * own sections.
+   *
+   * Shared by agents this manager creates and agents borrowed from a DSH
+   * surface, so the same conversation is prompted the same way whichever side
+   * drives the turn. Each section reads its ref on every assembly, so the
+   * refs — not the text captured here — are what a turn updates.
+   */
+  private installPrompt(
+    scope: Context,
+    target: PromptTarget,
+    sessionMemoryRef: { current: string },
+    chatNameRef: { current: string }
+  ): () => void {
+    // The persona is per-bot configuration, so it is a scoped section read on every
+    // assembly: saving a new value applies from the next message without a new session.
+    const disposers: unknown[] = [
+      scope.systemPrompt.section({
+        name: "onebot:persona",
+        order: 10201,
+        text: () => this.deps.source().persona.trim(),
+        interpolate: false
+      }),
+      // Channel facts and chat etiquette are operating rules rather than
+      // conversation, so they belong to the system prompt; `context()` would
+      // land them in the user-role runtime snapshot. Ordering right after the
+      // persona keeps the configured voice ahead of the rules it governs.
+      scope.systemPrompt.section({
+        name: "onebot:message-source",
+        order: 10202,
+        text: () => this.briefing(target, chatNameRef.current),
+        interpolate: false
+      }),
+      scope.systemPrompt.section({
+        name: "onebot:session-memory",
+        order: 10203,
+        text: () => sessionMemoryRef.current,
+        interpolate: false
+      }),
+      // Read on every assembly, so toggling the switch applies from the next
+      // message of the same session. Off by default: keep only OneBot's own
+      // sections so the chat prompt is the persona and briefing; tool schemas
+      // stay host-owned.
+      scope.on("system-prompt/assemble", async (assembly, _context, next) => {
+        const resolved = await next()
+        if (this.deps.source().keepDshPrompt) return resolved
+        return {
+          ...resolved,
+          sections: resolved.sections.filter((section) => section.name.startsWith("onebot:"))
+        }
+      })
+    ]
+    return () => {
+      for (const dispose of disposers) {
+        if (typeof dispose === "function") dispose()
+      }
+    }
+  }
+
+  /**
    * The channel briefing carried by this session's system prompt: whom the bot is
    * talking to, how inbound messages name their sender, and how a reply leaves the
    * harness. Read on every assembly like the persona, so a live config change
-   * (persona, quoting) applies from the next message of the same session.
+   * (persona, quoting) applies from the next message of the same session. The
+   * chat name itself is read from `chatNameRef`, refreshed from each turn's
+   * event; a gateway that sends no name falls back to the bare id.
    */
-  private briefing(event: OneBotMessageEvent): string {
-    const group = event.message_type === "group"
+  private briefing(target: PromptTarget, name: string): string {
+    const group = target.group
     const audience = group
-      ? "You are in a group chat shared by every member, so earlier turns may come from other people."
-      : "You are in a private chat with one person."
+      ? `You are in ${
+          name === "" ? `group ${target.id}` : `the group "${name}" (group id ${target.id})`
+        }, shared by every member, so earlier turns may come from other people.`
+      : `You are in a private chat with ${
+          name === "" ? `user ${target.id}` : `"${name}" (user id ${target.id})`
+        }.`
     // Identity and clock always arrive in the per-message reminder, so the body
     // itself never carries a sender prefix.
     const sender =

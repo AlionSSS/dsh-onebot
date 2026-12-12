@@ -168,6 +168,8 @@
 
 `persona` 与频道说明都写进会话的系统提示词，由宿主在每次装配时随请求投递；适配器只提供文本，不决定报文的形态。首条指令消息用哪个角色，由宿主的 `llm-pi-ai` provider `compat` 决定：`model.reasoning` 为真且 `supportsDeveloperRole` 为真时发 `developer`，否则发 `system`（`@earendil-works/pi-ai` 的 `openai-completions` 适配器里就是 `instructionRole` 这一行）。
 
+频道说明里带着会话身份：群聊写群名与群 ID，私聊写对方昵称与用户 ID。名称取自入站事件——群名是网关在群消息上附带的 `group_name`（OneBot v11 标准没有这个字段，SnowLuma 等实现会带），私聊取发送者昵称；网关没给名称时只写 ID。这份名称在每条唤醒消息的那一轮开头刷新：消息里的名称与记录值不同才写入，相同则系统提示词逐字节不变，不影响前缀复用。因此群改名或对方改昵称后，机器人下一次被叫到时就会纠正；某条消息没带名称时保留已知名称，不会退化成 ID。
+
 pi-ai 只按 provider 名与 baseURL 子串识别网关（`deepseek.com`、`api.x.ai`、`openrouter`、`moonshot` 等），名单外的网关一律按标准 OpenAI 处理，于是第三方兼容网关会被发 `developer`。不少网关只实现 `system`/`user`/`assistant`/`tool` 四个角色，遇到 `developer` 会静默丢弃整条消息：请求照常返回、日志没有任何告警，但人格完全失效，模型会拿工作目录和工具名现编一个身份。
 
 所以第三方 OpenAI 兼容路由要按 `system` 投递。适配器会自己补齐，不需要手动改配置：每条路由第一次真正参与对话时，它通过设置页所用的同一条写入通道（宿主的 `settings` 服务）把 `compat.supportsDeveloperRole` 写成 `false`，落进当前 profile 的 `cordis.patch.yml`，效果与在设置页点保存相同。

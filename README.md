@@ -55,6 +55,7 @@ dsh plugin --profile web add dsh-onebot
 | [消息处理](docs/messaging.md)             | 触发与回复控制、会话模型、群聊上下文、引用与发送者提醒、回复与分段、图片、会话命令       |
 | [Pipeline 架构](docs/pipeline.md)         | 双向 Pipeline 架构、端到端数据流拓扑、控制面与对话面隔离、三层 Prompt 语义与异常策略     |
 | [扩展接口与插件开发](docs/extensions.md)  | 依赖 `dsh-onebot` 的插件开发指南：通道选型、零依赖接入、热更新模式、API 契约与测试范式   |
+| [借用界面会话](docs/adopted-sessions.md)  | 界面已打开同一会话时的 adopted 路径：谁决定提示词、丢提示词的成因与修复、验证与边界      |
 | [故障排查](docs/troubleshooting.md)       | 运行期日志、会话事件流、工作区记账、会话 id 复用与重建、OneBot HTTP 测试消息             |
 
 ## 开发
