@@ -29,19 +29,30 @@ type HistoryState =
 
 type Notice = { readonly tone: 'ok' | 'error'; readonly text: string } | undefined
 
+/** Which half of the conversation list the drawer shows. */
+type SessionTab = 'open' | 'archived'
+
 const local = {
-  toolbar: {
+  /** The open/archived switch and the refresh action share one pinned row. */
+  tabs: {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
-    padding: '10px 14px'
+    padding: '0 8px',
+    borderBottom: border
   } as const,
-  toolbarText: {
+  tabList: {
     flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    alignItems: 'stretch',
+    gap: 2
+  } as const,
+  notice: {
     margin: 0,
+    padding: '8px 14px',
     fontSize: 12,
-    lineHeight: 1.5,
-    color: 'var(--dsw-alias-label-tertiary)'
+    lineHeight: 1.5
   } as const,
   row: {
     display: 'flex',
@@ -315,6 +326,8 @@ export function SessionAdmin(props: {
   )
   const [busy, setBusy] = React.useState(false)
   const [notice, setNotice] = React.useState(undefined as Notice)
+  const [tab, setTab] = React.useState('open' as SessionTab)
+  const tabRefs = React.useRef({} as Record<string, HTMLButtonElement | null>)
   const historyToken = React.useRef(0)
   const bodyRef = React.useRef(null)
   // Only a fresh dialog load jumps to the newest message; "load earlier" keeps
@@ -435,18 +448,47 @@ export function SessionAdmin(props: {
     await refresh()
   }
 
-  const sessions: readonly OneBotSessionSummary[] =
+  const allSessions: readonly OneBotSessionSummary[] =
     list.phase === 'ready' ? list.sessions : []
+  // Archived conversations live on their own tab instead of the main list.
+  const openSessions = allSessions.filter((session: OneBotSessionSummary) => !session.archived)
+  const archivedSessions = allSessions.filter((session: OneBotSessionSummary) => session.archived)
+  const sessions: readonly OneBotSessionSummary[] =
+    tab === 'archived' ? archivedSessions : openSessions
+  const tabs: readonly {
+    readonly id: SessionTab
+    readonly label: string
+    readonly count: number
+  }[] = [
+    { id: 'open', label: t('sessionTabOpen'), count: openSessions.length },
+    { id: 'archived', label: t('sessionTabArchived'), count: archivedSessions.length }
+  ]
+  const selectTab = (id: SessionTab) => {
+    setTab(id)
+    setNotice(undefined)
+  }
+  const moveTab = (event: any) => {
+    const index = tabs.findIndex((spec) => spec.id === tab)
+    let next: number | undefined
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
+    else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = tabs.length - 1
+    if (next === undefined) return
+    event.preventDefault()
+    selectTab(tabs[next].id)
+    tabRefs.current[tabs[next].id]?.focus()
+  }
   const viewingSession: OneBotSessionSummary | undefined =
     viewing === undefined
       ? undefined
-      : sessions.find((session: OneBotSessionSummary) => session.id === viewing)
+      : allSessions.find((session: OneBotSessionSummary) => session.id === viewing)
   const viewingTitle =
     viewingSession === undefined ? (viewing ?? '') : targetLabel(viewingSession, t)
   const pendingSession =
     confirm === undefined
       ? undefined
-      : sessions.find((session: OneBotSessionSummary) => session.id === confirm.id)
+      : allSessions.find((session: OneBotSessionSummary) => session.id === confirm.id)
   const pendingTarget =
     pendingSession === undefined ? (confirm?.id ?? '') : targetLabel(pendingSession, t)
 
@@ -457,31 +499,64 @@ export function SessionAdmin(props: {
       <div style={styles.drawerScrim} onMouseDown={onClose} />
       <aside style={styles.drawer} role="dialog" aria-modal="true" aria-label={t('sessionAdmin')}>
         <header style={styles.drawerHeader}>
-          <h3 style={styles.drawerTitle}>
-            {t('sessionAdmin')}
-            {list.phase === 'ready' ? (
-              <span style={styles.tabBadge(false)}>{sessions.length}</span>
-            ) : null}
-          </h3>
+          <h3 style={styles.drawerTitle}>{t('sessionAdmin')}</h3>
           <ui.Button variant="outline" onClick={onClose}>
             {t('sessionClose')}
           </ui.Button>
         </header>
-        <div style={styles.drawerBody}>
-            <div style={local.toolbar}>
+        <div style={local.tabs}>
+          <div
+            role="tablist"
+            aria-label={t('sessionAdmin')}
+            style={local.tabList}
+            onKeyDown={moveTab}
+          >
+            {tabs.map((spec) => {
+              const active = spec.id === tab
+              return (
+                <button
+                  key={spec.id}
+                  ref={(node: HTMLButtonElement | null) => {
+                    tabRefs.current[spec.id] = node
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`onebot-session-tab-${spec.id}`}
+                  aria-selected={active}
+                  aria-controls="onebot-session-panel"
+                  tabIndex={active ? 0 : -1}
+                  style={styles.tab(active)}
+                  onClick={() => selectTab(spec.id)}
+                >
+                  {spec.label}
+                  {list.phase === 'ready' ? (
+                    <span style={styles.tabBadge(false)}>{spec.count}</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+          <ui.Button variant="outline" disabled={busy} onClick={() => void refresh()}>
+            {t('sessionRefresh')}
+          </ui.Button>
+        </div>
+        <div
+          id="onebot-session-panel"
+          role="tabpanel"
+          aria-labelledby={`onebot-session-tab-${tab}`}
+          style={styles.drawerBody}
+        >
+            {notice === undefined ? null : (
               <p
                 style={
-                  notice?.tone === 'error'
-                    ? { ...local.toolbarText, color: 'var(--dsw-alias-label-error)' }
-                    : local.toolbarText
+                  notice.tone === 'error'
+                    ? { ...local.notice, color: 'var(--dsw-alias-label-error)' }
+                    : { ...local.notice, color: 'var(--dsw-alias-label-secondary)' }
                 }
               >
-                {notice === undefined ? t('sessionAdminHint') : notice.text}
+                {notice.text}
               </p>
-              <ui.Button variant="outline" disabled={busy} onClick={() => void refresh()}>
-                {t('sessionRefresh')}
-              </ui.Button>
-            </div>
+            )}
             {list.phase === 'loading' ? <p style={local.empty}>{t('sessionLoading')}</p> : null}
             {list.phase === 'failed' ? (
               <p style={{ ...local.empty, color: 'var(--dsw-alias-label-error)' }}>
@@ -489,7 +564,9 @@ export function SessionAdmin(props: {
               </p>
             ) : null}
             {list.phase === 'ready' && sessions.length === 0 ? (
-              <p style={local.empty}>{t('sessionEmpty')}</p>
+              <p style={local.empty}>
+                {tab === 'archived' ? t('sessionEmptyArchived') : t('sessionEmpty')}
+              </p>
             ) : null}
             {sessions.map((session: OneBotSessionSummary) => (
               <div key={session.id}>
