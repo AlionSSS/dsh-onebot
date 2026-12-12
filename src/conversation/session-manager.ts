@@ -875,8 +875,8 @@ export class SessionManager {
     const group = target.group
     const audience = group
       ? `You are in ${
-          name === "" ? `group ${target.id}` : `the group "${name}" (id ${target.id})`
-        }, shared by every member, so earlier turns may come from other people.`
+          name === "" ? `group chat ${target.id}` : `the group chat "${name}" (id ${target.id})`
+        }, shared by every member.`
       : `You are in a private chat with ${
           name === "" ? `user ${target.id}` : `"${name}" (id ${target.id})`
         }.`
