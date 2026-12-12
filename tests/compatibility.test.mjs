@@ -323,6 +323,11 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(briefing.order, 10202)
   assert.equal(briefing.interpolate, false)
   assert.match(briefing.text(), /private chat/)
+  assert.match(
+    briefing.text(),
+    /carries a <system_reminder> block with the current time\./,
+    "the private briefing promises only the clock, since it names the peer itself"
+  )
   const assembly = {
     sections: [
       { name: "harness:identity", text: "You are an AI agent powered by DeepSeek Harness." },
@@ -350,7 +355,8 @@ await test("DSH settings update reconnects transport and an existing session res
   assert.equal(inbound.content.length, 2)
   assert.match(
     inbound.content[1].text,
-    /^\n<system_reminder>\nUser ID: 7, Nickname: 7\nCurrent datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+\n<\/system_reminder>\n$/
+    /^\n<system_reminder>\nCurrent datetime: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(CST\), Weekday: \w+\n<\/system_reminder>\n$/,
+    "a private reminder carries the clock only: the prompt already names the peer"
   )
   assert.equal(action.action, "send_private_msg")
   assert.deepEqual(action.params, {

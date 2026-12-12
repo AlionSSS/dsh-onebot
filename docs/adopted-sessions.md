@@ -43,7 +43,7 @@ open <session id>: adopted the live agent of the stored conversation
 | `system-prompt/assemble` 过滤器（`keepDshPrompt=false` 时只留 `onebot:` 段） | 装了 | **没装** |
 | 工具遮罩 `applyToolRestriction` | 有 | 有（`prepareForTurn` 对所有 entry 都执行） |
 | 模型路由固定 | 有 | 有 |
-| 每条消息的 `system_reminder`（发送者 ID / 昵称 / 时间） | 有 | 有 |
+| 每条消息的 `system_reminder`（时间；群聊另带发送者 ID / 昵称） | 有 | 有 |
 
 后果有三条：
 

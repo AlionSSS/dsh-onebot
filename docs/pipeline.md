@@ -107,7 +107,7 @@ flowchart TD
 | 字段 | 内容 | 送入 `agent.followup` | 回合后 `replaceVisibleContext` |
 | :--- | :--- | :--- | :--- |
 | `durableBlocks` | 用户原始正文文本 + 入站图片附件 | 保留（第 1 段） | **保留** |
-| `contextBlocks` | 引用消息 `<Quoted Message>` + 发言人/时间 `<system_reminder>` + 群聊积压前文 | 保留（第 2 段） | **保留** |
+| `contextBlocks` | 引用消息 `<Quoted Message>` + 时间 `<system_reminder>`（群聊另带发送者 ID / 昵称）+ 群聊积压前文 | 保留（第 2 段） | **保留** |
 | `ephemeralBlocks` | 单轮临时上下文（如记忆召回片段、插件临时提示） | 保留（第 3 段） | **剥离** |
 | `toolGroups` | 单轮临时工具分组（附带 `plugin` / `label` 元数据，供设置页工具目录与 `disabledBuiltinTools` 过滤） | 回合内注册，结束即注销 | 不落盘 |
 

@@ -880,10 +880,13 @@ export class SessionManager {
       : `You are in a private chat with ${
           name === "" ? `user ${target.id}` : `"${name}" (user id ${target.id})`
         }.`
-    // Identity and clock always arrive in the per-message reminder, so the body
-    // itself never carries a sender prefix.
-    const sender =
-      "Each inbound message carries a <system_reminder> block with the sender's user ID, nickname and the current time."
+    // The clock always arrives in the per-message reminder. A group also needs the
+    // sender there, because one group session carries many speakers; a private
+    // chat's only other participant is named above, so the reminder stays silent
+    // about them instead of repeating the same name twice.
+    const sender = group
+      ? "Each inbound message carries a <system_reminder> block with the sender's user ID, nickname and the current time."
+      : "Each inbound message carries a <system_reminder> block with the current time."
     const text = [
       audience,
       sender,

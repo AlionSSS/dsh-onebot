@@ -43,11 +43,18 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 /** Who spoke and when, below the body; the body itself never repeats either. */
 function timeReminder(event: OneBotMessageEvent, at: number): string {
-  const nickname = senderName(event)
   const date = new Date(at)
   const pad = (value: number): string => String(value).padStart(2, "0")
   const datetime = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-  return `\n<system_reminder>\nUser ID: ${String(event.user_id)}, Nickname: ${nickname === "" ? String(event.user_id) : nickname}\nCurrent datetime: ${datetime} (CST), Weekday: ${WEEKDAYS[date.getDay()] ?? ""}\n</system_reminder>\n`
+  // A group is shared, so each message has to name its sender. A private chat has
+  // exactly one other participant and the system prompt already names them with
+  // their id, so repeating both here would only duplicate the prompt.
+  let who = ""
+  if (event.message_type === "group") {
+    const nickname = senderName(event)
+    who = `User ID: ${String(event.user_id)}, Nickname: ${nickname === "" ? String(event.user_id) : nickname}\n`
+  }
+  return `\n<system_reminder>\n${who}Current datetime: ${datetime} (CST), Weekday: ${WEEKDAYS[date.getDay()] ?? ""}\n</system_reminder>\n`
 }
 
 /** Compact "group 123" / "private 456" label carried by runtime log lines. */
