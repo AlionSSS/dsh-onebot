@@ -162,7 +162,7 @@ await test("sessionContext is lazily fetched on first user message, cached acros
   assert.equal(capturedSystemText[0], "pinned-memory-v1")
   assert.match(
     capturedBriefing[0],
-    /private chat with "Alice" \(user id 7\)/,
+    /private chat with "Alice" \(id 7\)/,
     "the briefing names the peer from the opening message"
   )
 
@@ -171,30 +171,30 @@ await test("sessionContext is lazily fetched on first user message, cached acros
   await sendMsg(2, "second turn", "Alicia")
   assert.equal(sessionContextCalls, 1)
   assert.equal(capturedSystemText[1], "pinned-memory-v1")
-  assert.match(capturedBriefing[1], /private chat with "Alicia" \(user id 7\)/)
+  assert.match(capturedBriefing[1], /private chat with "Alicia" \(id 7\)/)
 
   // Simulate compaction/end in session log; Turn 3 re-fetches latest snapshot
   sessionEvents = [...sessionEvents, { type: "compaction/end", seq: 100 }]
   await sendMsg(3, "after compaction", "Alicia")
   assert.equal(sessionContextCalls, 2)
   assert.equal(capturedSystemText[2], "pinned-memory-v2")
-  assert.match(capturedBriefing[2], /private chat with "Alicia" \(user id 7\)/)
+  assert.match(capturedBriefing[2], /private chat with "Alicia" \(id 7\)/)
 
   // A group session names the group; a gateway that sends no group_name falls
   // back to the bare id instead of rendering an empty name.
   await sendGroupMsg(4, " group hello", { groupId: 8, groupName: "摸鱼研究所" })
-  assert.match(capturedBriefing[3], /the group "摸鱼研究所" \(group id 8\)/)
+  assert.match(capturedBriefing[3], /the group "摸鱼研究所" \(id 8\)/)
 
   await sendGroupMsg(5, " group hello again", { groupId: 9 })
   assert.match(capturedBriefing[4], /^You are in group 9, shared by every member/)
 
   // A rename is picked up on the next turn of the same group conversation.
   await sendGroupMsg(6, " group renamed", { groupId: 8, groupName: "摸鱼研究所（改名）" })
-  assert.match(capturedBriefing[5], /the group "摸鱼研究所（改名）" \(group id 8\)/)
+  assert.match(capturedBriefing[5], /the group "摸鱼研究所（改名）" \(id 8\)/)
 
   // A message that omits the name keeps the one already known.
   await sendGroupMsg(7, " group unnamed", { groupId: 8 })
-  assert.match(capturedBriefing[6], /the group "摸鱼研究所（改名）" \(group id 8\)/)
+  assert.match(capturedBriefing[6], /the group "摸鱼研究所（改名）" \(id 8\)/)
 })
 
 await test("a conversation borrowed from the DSH surface gets the OneBot prompt", async (t) => {
@@ -344,7 +344,7 @@ await test("a conversation borrowed from the DSH surface gets the OneBot prompt"
   )
   assert.match(
     sections.get("onebot:message-source").text(),
-    /private chat with "Alice" \(user id 7\)/
+    /private chat with "Alice" \(id 7\)/
   )
 
   // The filter installed with the sections hides the host's own prompt, which is
